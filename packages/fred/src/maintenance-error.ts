@@ -251,8 +251,12 @@ function legacyMaintenanceError(
     PROVIDER_TEXT_EXCERPT_CHARS,
   );
   // A PR #240 or newer provider refuses a keyless command before recording it.
+  // The refusal does not say which Fred sent it, so the fix that works on every
+  // such provider leads. The operator's tenant list existed only in Fred v0.14
+  // (PR #243 through v0.14.3); Fred removed it afterwards (PR #312), where a
+  // config that still sets it no longer loads.
   if (isIdempotencyKeyRequired(cause)) {
-    const nextStep = `Configure this provider for PR #240 compatibility (the fredCompatibility option, or MANIFEST_FRED_COMPATIBILITY for the MCP servers) so each command carries an idempotency key, or ask the operator of a provider running Fred PR #243 or later to list your address in maintenance_legacy_idempotency_tenants; then send the ${context.operation} again.`;
+    const nextStep = `Configure this provider for PR #240 compatibility (the fredCompatibility option, or MANIFEST_FRED_COMPATIBILITY for the MCP servers) so each command carries an idempotency key, then send the ${context.operation} again. Only a provider still running Fred v0.14 has an alternative: its operator can list your address in maintenance_legacy_idempotency_tenants. Later Fred removed that list.`;
     return typedError(
       code,
       `The provider refused ${context.operation} for lease ${context.leaseUuid}: it requires an Idempotency-Key on every restart and update (the Fred PR #240 maintenance contract), which this client omits in v0.13 compatibility mode. The command did not run. ${nextStep} Cause: ${excerpt}`,

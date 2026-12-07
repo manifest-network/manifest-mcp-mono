@@ -269,8 +269,14 @@ describe.each(operations)(
       });
       expect(error.details).not.toHaveProperty('idempotency_key');
       expect(error.details.next_step).toContain('MANIFEST_FRED_COMPATIBILITY');
-      expect(error.details.next_step).toContain(
-        'maintenance_legacy_idempotency_tenants',
+      // The compatibility setting is the fix that works on every such
+      // provider, so it comes first and carries the "send again". Fred removed
+      // the operator's tenant list after v0.14.3: it is a v0.14-only
+      // alternative, and must not read as available everywhere.
+      expect(error.details.next_step).toMatch(
+        new RegExp(
+          `MANIFEST_FRED_COMPATIBILITY.*then send the ${name} again\\..*Fred v0\\.14.*maintenance_legacy_idempotency_tenants.*removed that list`,
+        ),
       );
       // The MCP layer surfaces this typed cause (server/maintenance-error.ts).
       expect(error.cause).toMatchObject({

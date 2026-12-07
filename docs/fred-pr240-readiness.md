@@ -3,14 +3,15 @@
 [ENG-1028](https://linear.app/liftedinit/issue/ENG-1028) prepared this repository
 against Fred revision `4f00091cd7ace41c92bb2d1ebcd2c1a68fb7d234` from
 [PR #240](https://github.com/manifest-network/fred/pull/240). The submodule and
-generated manifest artifacts now use the Fred `v0.14.2` tag
-`3172ee2fb92a8d12cfb5308ee72aa264182db6cd`. It adds
+generated manifest artifacts now use Fred `main` at
+`4c689e9b80e5fd0088b3215fff1b399749bd6106` (PR #382), 65 commits after the
+`v0.14.3` tag `d121e26`; no Fred release carries them yet. It adds
 [PR #242](https://github.com/manifest-network/fred/pull/242), which fixes
 [ENG-1055](https://linear.app/liftedinit/issue/ENG-1055),
 [PR #243](https://github.com/manifest-network/fred/pull/243), the operator
 controls of [PR #244](https://github.com/manifest-network/fred/pull/244) and
 [PR #245](https://github.com/manifest-network/fred/pull/245), PRs #247
-through #305, and the release cuts (#258, #286, #304) to PR #240's merge.
+through #382, and the release cuts (#258, #286, #304, #308) to PR #240's merge.
 Runtime clients continue defaulting to released Fred v0.13; PR240 behavior
 requires explicit opt-in. Fred v0.14 is the first release with the PR240
 contract. The final `v0.14.0` tag is the `v0.14.0-rc.1` commit `5f3341e`.
@@ -39,9 +40,11 @@ and Fred keys each such request by its single-use signed token, so every retry
 is a new command, as in v0.13. Any other keyless restart or update receives
 `400` (`Idempotency-Key header must occur exactly once`) before Fred records it.
 In v0.13 mode mono reports that refusal as a command that did not run, with the
-two fixes. The list holds exact addresses, so it suits a fixed agent wallet; an
+fix. The list holds exact addresses, so it suits a fixed agent wallet; an
 application whose users sign with their own wallets, such as a browser front
 end, should instead map each upgraded provider URL to `pr240` as it upgrades.
+The list exists only in Fred v0.14: PR #312 removed it, so mono names `pr240`
+as the fix and the list as a v0.14-only alternative.
 
 PR #242 pins each admitted image to its lease and manifest. Resubmitting an
 unchanged manifest, including an exact retry, reuses the pinned image even if
@@ -117,8 +120,9 @@ every tenant volume. Provider placement initialization and providerd remain
 containerized and reach the native backend over verified HTTPS. Journals, the identity
 anchor, XFS data, and provider state must remain together across restarts. The
 initializers never reseal partial or existing authority. Follow
-[local E2E setup](e2e-setup.md) for fresh setup or a complete disposable reset;
-existing v0.13 data requires Fred's upstream stopped-upgrade procedure.
+[local E2E setup](e2e-setup.md) for fresh setup or a complete disposable reset.
+The pinned Fred no longer converts v0.13 data; upstream, that upgrade goes
+through the final v0.14 release.
 
 At the PR #242 pin, a restart or update can overlap admitted lifecycle work
 whose outcome is not yet journaled: a maintenance just after Ready, a not yet
@@ -157,7 +161,8 @@ text keep both readings. PR #255 fails a startup crash definitely instead of lea
 the lease provisioning, with the new reasons `HealthCheckFailed` and
 `ContainerStartFailed`. PR #250 adds `VolumeDeletePending` and
 `VolumeDeletionInProgress` for held volume deletions. Mono has curated guidance
-for all four reasons. PR #251 runs tenant containers under a restricted seccomp
+for all four reasons. Only Fred v0.14 sends the last two; see the `4c689e9` pin
+below. PR #251 runs tenant containers under a restricted seccomp
 profile, PR #257 fixes restart and update of leases adopted from v0.13, and PR
 #256 documents the existing token scope; none needs a client change.
 
@@ -252,6 +257,60 @@ adds `MaxDependencyLevels`, defined as `dependsOnMaxDepth + 1` to size
 docker-backend's close budget. The schema sync acknowledges it as a derived
 constant instead of recording a new limit, and fails if the definition changes.
 
+The `4c689e9` pin carries v0.14.3 (PR #307) and PRs #309 through #382, which no
+Fred release carries yet. v0.14.3 is one provider-side security fix (ENG-2181):
+a link inside one tenant's volume can no longer block other leases' launches.
+Most of the later PRs remove what only a v0.13 upgrade needed, or move tests.
+Four changes reach a tenant:
+
+- **Repeated restore (PR #372).** A restore POST repeated for the same target
+  and source, after a lost answer or an error, used to get
+  `409 target_not_pending` once the first restore had made the target ACTIVE.
+  It now gets `202` again, without contacting a backend, and `409 target_busy`
+  while the first restore still runs. On such a provider `target_not_pending`
+  means the target was not restored from that source. `restore_app` creates a
+  new target on every call and never repeats the POST, so it is unchanged, and
+  its in-doubt handling stays: the answer does not say which Fred sent it, and
+  earlier Fred refuses every non-PENDING target alike. A library caller can
+  repeat the POST with `restoreLease`; see
+  [restoring a closed lease](library-usage.md#restoring-a-closed-lease).
+- **No keyless maintenance (PR #312).** The
+  `maintenance_legacy_idempotency_tenants` list is gone, and a provider config
+  that still sets it does not load. Every restart and update must carry one
+  canonical UUIDv4 `Idempotency-Key`, for every tenant. The wire answer to a
+  keyless command is the `400` Fred v0.14 already gave an unlisted tenant, so
+  mono's detection is unchanged; its `next_step` now leads with `pr240` and
+  names the list as a v0.14-only alternative. In v0.13 mode, restart and
+  update cannot succeed against such a provider. The default stays `v0.13`.
+- **Volume deletion by rename (PRs #352 through #356).** docker-backend commits
+  a deletion by renaming the volume to a tombstone, so a close no longer waits
+  for the volume's bytes and a provision of the same lease is no longer
+  refused. The reasons `VolumeDeletePending` and `VolumeDeletionInProgress` are
+  gone from Fred. Mono keeps their curated guidance while providers on Fred
+  v0.14 can send them, and marks both as v0.14 only. Fred's failure reasons
+  are an open set, so nothing in mono depended on either.
+- **A failed deploy survives a backend restart (PR #341).** A deploy that
+  failed just before the backend stopped used to read `provisioning` again
+  until `provision_timeout`. It now settles as `failed` with the same reason at
+  startup. Mono's readiness polling already handles both.
+
+The rest is provider-side: no capacity kept for a refused provision (#381), a
+live lease sized only from its frozen profiles (#382), XFS project IDs with a
+leftover quota record passed over (#348), OpenTelemetry v1.47.0 for
+GO-2026-6974 and GO-2026-6975 (#329), and removals. Fred no longer has the
+`k3s-backend` scaffold (#310), ZFS or btrfs volumes (#311, #314), the v0.13
+storage-lineage adoption, release backfills, retention sizing and volume-name
+form (#333, #335, #336, #379), or `placement-preflight`'s v0.13 upgrade modes
+(#332). Backends serve mutations only at `/_fred/storage/{storage_id}/...`
+(#380), which providerd has used since v0.14. An operator upgrades from v0.13
+through the final v0.14 release, and must let v0.14 finish every held volume
+deletion first. The devnet uses XFS, `-initialize-storage-identity new` and
+`placement-preflight -initialize-fresh`, all unchanged, and sets no removed
+config key, so its scripts are unchanged; an existing local devnet needs the
+check in [local E2E setup](e2e-setup.md). The manifest schema, limits and Go
+floor are unchanged. `manifest.go` drops its unused single-manifest parser and
+its k3s comments only.
+
 Run builds and the unit suite sequentially: architecture tests temporarily create
 source probes, and building during those tests can collect the probes.
 
@@ -276,8 +335,8 @@ maintenance headers fit each provider's CORS policy; these are not a browser run
 
 `e2e/fred-wire-golden.json` preserves its original baseline provenance alongside
 the latest live status/release observation. That observation records its Fred
-revision and run; it now comes from the green full E2E run at the Fred `v0.14.2`
-tag `3172ee2`, whose key sets match the `ea12d3b`, `aa138cf` (v0.14.1), `5f3341e`, `4e99b8f`,
+revision and run; it still comes from the green full E2E run at the Fred `v0.14.2`
+tag `3172ee2`, because no live run at the `4c689e9` pin has been recorded yet. Its key sets match the `ea12d3b`, `aa138cf` (v0.14.1), `5f3341e`, `4e99b8f`,
 `9388c86` and `9c063b4` observations. Those status and
 diagnostics key sets add only `terminal_budget` to the earlier `315ed5a`,
 `8a26371` and `4f00091` observations. The golden lists that key as conditional,

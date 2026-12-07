@@ -212,8 +212,8 @@ surface it on `message`, so either provider generation gives you a usable diagno
 | `VolumeCleanupExhausted` | Volume cleanup failed after every retry | provider |
 | `CleanupFailed` | Container/volume cleanup on deprovision failed | provider |
 | `BackendStorageLost` | The provider irrecoverably lost the storage holding the lease (Fred PR #243); the app and its data on that provider are gone. The provider ends the lease on chain only in a later sweep, so it can still be ACTIVE and billing: check `app_status` `chainState` | nobody can recover this lease: deploy a new one and restore data from your own backups; you can `close_lease` a lease that is still ACTIVE yourself |
-| `VolumeDeletePending` | A provision was refused while an earlier deletion of the lease's own volume finishes (Fred PR #250); transient | provider |
-| `VolumeDeletionInProgress` | The lease is closing and its volume is still being deleted (Fred PR #250); progress, not a failure | provider |
+| `VolumeDeletePending` | A provision was refused while an earlier deletion of the lease's own volume finishes (Fred PR #250); transient. Fred v0.14 only: later Fred never refuses a provision for a pending deletion | provider |
+| `VolumeDeletionInProgress` | The lease is closing and its volume is still being deleted (Fred PR #250); progress, not a failure. Fred v0.14 only: on later Fred a close never waits for a deletion | provider |
 | `Unknown` | Marked failed with no specific cause recorded | you |
 
 Keep in mind:

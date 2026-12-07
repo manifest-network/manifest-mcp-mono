@@ -80,7 +80,8 @@ describe('FRED_REASON_GUIDANCE', () => {
   });
 
   it('treats the volume-deletion reasons as provider-side progress, never a tenant retry', () => {
-    // Fred PR #250 (ENG-1117): the tenant cannot hasten a held deletion.
+    // Fred PR #250 (ENG-1117): the tenant cannot hasten a held deletion. Only
+    // Fred v0.14 sends these; the guidance stays for providers still on it.
     for (const reason of [
       'VolumeDeletePending',
       'VolumeDeletionInProgress',

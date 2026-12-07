@@ -241,6 +241,15 @@ export async function updateLease(
  * backend's error body was off-contract (ENG-620/ENG-739), 503 placement unresolvable
  * (since v0.14.2 also `inventory_reconciling`, refused before anything was recorded).
  * This response contract has no structured non-adoption verdict for safe rollback.
+ *
+ * Repeating the call for the same target and source, with a fresh token, is how Fred
+ * after v0.14.3 (PR #372) settles a lost or failed answer: 409 `target_busy` while the
+ * first restore runs, and 202 again once a backend accepted it, including after the
+ * target became ACTIVE. There, 409 `target_not_pending` means the target was not
+ * restored from that source. Fred through v0.14.3 refuses every non-PENDING target
+ * (409 `target_not_pending` in v0.14), a restore that succeeded included, so on those
+ * versions that answer settles nothing. The answer does not name the Fred version,
+ * and `restoreApp` never repeats the POST: it creates a new target on every call.
  */
 export async function restoreLease(
   providerUrl: string,

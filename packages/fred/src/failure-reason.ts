@@ -1,8 +1,13 @@
 import { sanitizeForDisplay } from '@manifest-network/manifest-mcp-core';
 
 /**
- * The failure `reason` values Fred defines today (provider
+ * The failure `reason` values a supported Fred can send (provider
  * `internal/backend/reason.go`, ENG-508).
+ *
+ * `VolumeDeletePending` and `VolumeDeletionInProgress` are Fred v0.14 only
+ * (PR #250). Later Fred deletes a volume by renaming it, never holds a
+ * provision or a close for a deletion, and removed both from `reason.go`
+ * (PR #354). They stay here while v0.14 providers can still send them.
  *
  * This list is a CONVENIENCE, not a validator. Fred documents the set as OPEN
  * and add-only: "consumers MUST tolerate an unrecognized value and fall back to

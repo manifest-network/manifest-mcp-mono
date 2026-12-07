@@ -131,6 +131,8 @@ export const FRED_REASON_GUIDANCE: Readonly<
       'No tenant action exists to recover this lease or its data: restart_app, update_app, and restore_app all fail for it. Deploy a fresh lease with deploy_app and restore your data from your own backups. While app_status still shows this lease ACTIVE, you can close it with close_lease (manifest-mcp-lease) instead of waiting for the provider.',
     actor: 'provider',
   },
+  // The next two are Fred v0.14 only: later Fred commits a deletion by rename
+  // and sends neither (PR #354). Keep them while v0.14 providers exist.
   VolumeDeletePending: {
     explanation:
       "The provider refused to provision because an earlier deletion of this lease's own volume is still finishing (Fred PR #250). It is provider-side and transient.",
