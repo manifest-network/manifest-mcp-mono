@@ -243,13 +243,19 @@ export async function updateLease(
  * This response contract has no structured non-adoption verdict for safe rollback.
  *
  * Repeating the call for the same target and source, with a fresh token, is how Fred
- * after v0.14.3 (PR #372) settles a lost or failed answer: 409 `target_busy` while the
- * first restore runs, and 202 again once a backend accepted it, including after the
- * target became ACTIVE. There, 409 `target_not_pending` means the target was not
- * restored from that source. Fred through v0.14.3 refuses every non-PENDING target
- * (409 `target_not_pending` in v0.14), a restore that succeeded included, so on those
- * versions that answer settles nothing. The answer does not name the Fred version,
- * and `restoreApp` never repeats the POST: it creates a new target on every call.
+ * after v0.14.3 (PR #372) answers a first attempt whose answer was lost or an error:
+ * 409 `target_busy` while that restore runs, and 202 again once a backend accepted it,
+ * including after the target became ACTIVE. Only the 202 is evidence, and it is
+ * positive: a backend accepted this restore, not that it finished or succeeded, so
+ * read the target's status as after any 202.
+ *
+ * A refusal establishes nothing about adoption. Fred looks for a repeat only while the
+ * target is ACTIVE (`handlers.go` RestoreLease), so a target that adopted the data and
+ * has since closed, through credit exhaustion for example, gets 409
+ * `target_not_pending` like one never restored. Fred through v0.14.3 refuses every
+ * non-PENDING target that way, a restore that succeeded included. After a refusal,
+ * check the target's status and the source's retention. `restoreApp` never repeats
+ * the POST: it creates a new target on every call.
  */
 export async function restoreLease(
   providerUrl: string,

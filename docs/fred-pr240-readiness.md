@@ -267,12 +267,15 @@ Four changes reach a tenant:
   and source, after a lost answer or an error, used to get
   `409 target_not_pending` once the first restore had made the target ACTIVE.
   It now gets `202` again, without contacting a backend, and `409 target_busy`
-  while the first restore still runs. On such a provider `target_not_pending`
-  means the target was not restored from that source. `restore_app` creates a
-  new target on every call and never repeats the POST, so it is unchanged, and
-  its in-doubt handling stays: the answer does not say which Fred sent it, and
-  earlier Fred refuses every non-PENDING target alike. A library caller can
-  repeat the POST with `restoreLease`; see
+  while the first restore still runs. Only that `202` is evidence: a backend
+  accepted the restore. A refusal proves nothing about adoption. Fred looks
+  for a repeat only while the target is ACTIVE, so a target that adopted the
+  data and has since closed, through credit exhaustion for example, still
+  gets `409 target_not_pending`, as every non-PENDING target does on earlier
+  Fred. `restore_app` creates a new target on every call and never repeats
+  the POST, so it is unchanged, and its in-doubt handling stays. A library
+  caller can repeat the POST with `restoreLease`, then check the target's
+  status and the source's retention whatever the answer; see
   [restoring a closed lease](library-usage.md#restoring-a-closed-lease).
 - **No keyless maintenance (PR #312).** The
   `maintenance_legacy_idempotency_tenants` list is gone, and a provider config
