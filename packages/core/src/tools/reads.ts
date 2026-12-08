@@ -12,6 +12,7 @@ import {
 } from '../brands.js';
 import type { ReadCtx } from '../ctx.js';
 import { isNotFoundError } from '../internals/classify-query-error.js';
+import { rethrowPerLeaseWithdrawableError } from '../internals/per-lease-withdrawable.js';
 import { withReadSignal } from '../internals/read-signal.js';
 import { assertUuid } from '../internals/uuid.js';
 import type {
@@ -202,6 +203,17 @@ export async function getBillingParams(
   return r.params;
 }
 
+/**
+ * The amount a provider could withdraw from one lease, or `null` when the chain
+ * has no such lease.
+ *
+ * @deprecated manifest-ledger v2.5.0 settles billing per stream (one stream per
+ * provider, tenant and denom), so a lease has no withdrawable amount of its own.
+ * Against such a chain this rejects with `UNSUPPORTED_QUERY`; it still answers
+ * on a chain up to v2.4.0. Read the provider's total through
+ * `client.query.liftedinit.billing.v1.providerWithdrawable`, which works on
+ * both. This read will be removed in a later breaking release.
+ */
 export async function getWithdrawableAmount(
   ctx: ReadCtx,
   leaseUuid: string,
@@ -217,7 +229,7 @@ export async function getWithdrawableAmount(
         .catch((error: unknown) => {
           // .catch scoped to the INNER read so AbortError/TimeoutError propagate (OI-CATCH)
           if (isNotFoundError(error)) return null;
-          throw error;
+          return rethrowPerLeaseWithdrawableError(error);
         }),
     opts,
   );

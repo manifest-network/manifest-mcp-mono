@@ -88,6 +88,8 @@ const lease = await client.getLease(leaseUuid); // leaseUuid: string | LeaseUuid
 
 The full set — `getBalance`, `getLease`, `getLeasesByTenant`, `getSKUs`, `getProviders`, `getLeaseByCustomDomain`, `getBillingParams`, `getWithdrawableAmount` — is also exported as free `fn(ctx, input)` functions from `@manifest-network/manifest-sdk/reads` for when you want to tree-shake a single read without the client. (`resolveSku` / `listSkuCandidates` are bound on the client too, but as free fns they live on `/catalog` — see *Catalog and SKU resolution* below.)
 
+> **`getWithdrawableAmount` is deprecated.** manifest-ledger v2.5.0 settles billing per stream, one stream per provider, tenant and denom, so a lease has no withdrawable amount of its own. Against such a chain the read rejects with `UNSUPPORTED_QUERY`; it still answers on a chain up to v2.4.0. Read the provider's total through `client.query.liftedinit.billing.v1.providerWithdrawable({ providerUuid, pagination })`, which answers on both: each response is one page, so sum `amounts` until `pagination.nextKey` is empty. The read will be removed in a later breaking release.
+
 ## Transactions
 
 The on-chain tx methods live on the signing clients. `parse*` untrusted input at the boundary:

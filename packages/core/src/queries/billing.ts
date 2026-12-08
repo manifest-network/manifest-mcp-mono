@@ -1,5 +1,6 @@
 import { fromBase64, toBase64 } from '@cosmjs/encoding';
 import type { ManifestQueryClient } from '../client.js';
+import { rethrowPerLeaseWithdrawableError } from '../internals/per-lease-withdrawable.js';
 import { throwUnsupportedSubcommand } from '../module-metadata.js';
 import {
   type BillingParamsResult,
@@ -154,7 +155,12 @@ export async function routeBillingQuery(
     case 'withdrawable-amount': {
       requireArgs(args, 1, ['lease-uuid'], 'billing withdrawable-amount');
       const [leaseUuid] = args;
-      const result = await billing.withdrawableAmount({ leaseUuid });
+      // Deprecated: a chain that settles billing per stream (manifest-ledger
+      // v2.5.0) answers this method with Unimplemented. It still answers on a
+      // chain up to v2.4.0, so the subcommand stays until those are gone.
+      const result = await billing
+        .withdrawableAmount({ leaseUuid })
+        .catch(rethrowPerLeaseWithdrawableError);
       return { amounts: result.amounts };
     }
 
