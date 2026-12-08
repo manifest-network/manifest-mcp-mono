@@ -1,4 +1,6 @@
-export { resolveFredCompatibilityConfig } from '@manifest-network/manifest-mcp-fred';
+// Re-exported for the agent MCP server, which reaches fred only through this
+// package and runs the same startup check as the fred server.
+export { assertFredCompatibilityEnvUnused } from '@manifest-network/manifest-mcp-fred';
 export { closeLease } from './close-lease.js';
 export { deployApp } from './deploy-app.js';
 // M1 fix: re-export `loadChainDenomMap` for public consumption. The

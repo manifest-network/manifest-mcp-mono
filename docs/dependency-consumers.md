@@ -14,6 +14,8 @@ fresh-consumer and provenance gates. The latest release,
 [v0.25.0](https://github.com/manifest-network/manifest-mcp-mono/releases/tag/v0.25.0),
 keeps the same four adopted artifacts and passed them; see its
 [publication verification](#sdkcli-v0250-publication-verification-2026-11-13).
+Since 2026-12-08 `main` uses ManifestJS `5.0.0` in place of `4.0.0`; no release
+carries it yet. See [ManifestJS 5.0.0](#manifestjs-500-2026-12-08).
 The previous manual-publication exception remains withdrawn.
 
 The public v0.22.0 graph retains a compatibility problem: its core
@@ -143,7 +145,10 @@ reviewed source commits:
 | Stargate | `0.32.4-ll.5` | `f700b2f6268b1ee0fb41a133b1719a889f632754` | [CosmJS run 35653654841](https://github.com/manifest-network/cosmjs/actions/runs/35653654841) |
 | ManifestJS | `4.0.0` | `1c79ad8c9f968aa5cf3c7955e8b5db28a6ab2f0b` | [ManifestJS run 35728806801](https://github.com/manifest-network/manifestjs/actions/runs/35728806801) |
 
-The ManifestJS run remains failed because its bounded post-publication install
+The table is the graph of v0.23.0 through v0.25.0. On `main`, ManifestJS `5.0.0`
+has replaced the last row; see [ManifestJS 5.0.0](#manifestjs-500-2026-12-08).
+
+The ManifestJS `4.0.0` run remains failed because its bounded post-publication install
 retries ended before npm exposed the new version. Publication succeeded at
 12:48:16 UTC on 2026-09-22; the package became publicly available at 12:51:15 UTC.
 An independent local recovery using the unchanged source verifier and pinned
@@ -191,6 +196,32 @@ passing. Separating the ManifestJS major lines preserves actual npm resolution.
 The fixture suite stages both lines in the same registry and checks real client
 constructor identities, including a negative future-patch control.
 
+### ManifestJS 5.0.0 (2026-12-08)
+
+ManifestJS `5.0.0` regenerates the billing module from manifest-ledger v2.5.0,
+which settles billing per stream. Against `4.0.0` only the generated billing
+files differ: the `Stream` and `StreamState` types, the `StreamsByProvider` and
+`StreamsByTenant` queries, the genesis `streams` list, and `Lease.lastSettledAt`,
+which is now optional. Its dependency declarations are those of `4.0.0`: exact
+Stargate ll.5 and LCD `^0.14.7`. The three other adopted artifacts are unchanged.
+
+| Package | Adopted version | Source commit | Release run |
+| --- | --- | --- | --- |
+| ManifestJS | `5.0.0` | `d879a67c4ea94a281f6e0c661240373be2413676` | [ManifestJS run 48129976444](https://github.com/manifest-network/manifestjs/actions/runs/48129976444) |
+
+The release run succeeded. On 2026-12-08 the consumer gate passed on freshly
+packed SDK and CLI installs (one ManifestJS and one Stargate identity, no high or
+critical finding), and the provenance gate, run with pinned npm `11.19.1`,
+verified all four artifacts in the repository graph and in both fresh consumer
+graphs: exact hash, repository, workflow, `main` ref and full commit. That run was
+local, on the adoption branch; the next release repeats it as every release does.
+
+The major version is deliberate. The published core, cosmwasm and SDK packages
+of v0.23.0 through v0.25.0 declare ManifestJS `^4.0.0`, and the next release
+declares `^5.0.0`. An application that also installs ManifestJS directly must
+move it to `5.0.0` in the same change as the SDK, or it gets two ManifestJS
+copies and two decoder registries.
+
 ## Fork advisory coverage
 
 npm audit matches the installed package's real name, including when an npm alias
@@ -224,7 +255,9 @@ the corresponding public repository advisory endpoints also returned no publishe
 notices. The evidence file records that bounded result. The review was repeated
 for v0.24.0 on 2026-10-28 and for v0.25.0 on 2026-11-13 with the same result,
 recorded in each release's publication evidence
-([v0.24.0](releases/v0.24.0-verification.json), [v0.25.0](releases/v0.25.0-verification.json)). This is not proof of absence
+([v0.24.0](releases/v0.24.0-verification.json), [v0.25.0](releases/v0.25.0-verification.json)).
+The three queries were repeated on 2026-12-08 for the ManifestJS `5.0.0` adoption,
+which changes none of the three forks, and again returned nothing. This is not proof of absence
 of vulnerabilities or coverage of unpublished/unreviewed notices. The ordinary audit
 still checks Axios, protobufjs and the other transitive packages under their real
 names. No advisory allowlist or severity suppression is configured, but the

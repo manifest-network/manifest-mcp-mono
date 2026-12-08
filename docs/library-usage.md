@@ -294,26 +294,11 @@ try {
 
 ## Restarting and updating with a command key
 
-SDK clients, MCP servers, and raw HTTP helpers default to released Fred **v0.13**. In this mode restart/update omit `Idempotency-Key` and successful results omit `idempotency_key`, preserving the legacy browser CORS contract. Supplying a key fails locally because v0.13 cannot deduplicate commands. After an uncertain response, inspect `appStatus` and release history before deliberately submitting another command; automatic replay is disabled.
+SDK clients, MCP servers, and raw HTTP helpers speak the Fred **v0.14** contract, the first release with Fred PR #240. Fred v0.13 is not supported and there is no mode to select: the `fredCompatibility` option and the `FredCompatibility` / `FredCompatibilityConfig` types were removed. Every restart and update carries an `Idempotency-Key`, which Fred requires. After an uncertain response, inspect `appStatus` and release history before deliberately submitting another command; automatic replay is disabled.
 
-Opt confirmed PR #240 providers into `fredCompatibility: 'pr240'`. Use `pr240` for providers running Fred v0.14, the first release with PR #240's contract, and `v0.13` for Fred v0.13.x. `createFredClient` accepts a global mode or a provider API URL map; unlisted URLs remain on v0.13. The mode is explicit because Fred exposes no reliable capability endpoint. Never use a failed mutation to discover support.
+Orchestrated deployment from `/orchestration` validates the manifest against the same Fred v0.14 rules before creating a paid lease.
 
-```ts
-const client = await createFredClient({
-  config,
-  walletProvider,
-  fredCompatibility: {
-    'https://released-provider.example': 'v0.13',
-    'https://upgraded-provider.example': 'pr240',
-  },
-});
-```
-
-Deploy and maintenance call options can override the configured mode with `fredCompatibility`. Free functions read the same configuration from `FredAuthCtx`. The exported `FredCompatibility` and `FredCompatibilityConfig` types are available from the SDK root and `/deploy`.
-
-Orchestrated deployment accepts the same configuration on `DeployAppOptions` from `/orchestration`. It snapshots the selected policy before interactive callbacks and validates the resolved provider's manifest before creating a paid lease. `AgentMCPServer` also reads `MANIFEST_FRED_COMPATIBILITY`, with its constructor option taking precedence.
-
-In PR240 mode, restart/update require a canonical lowercase UUIDv4 command key. Helpers generate it using Web Crypto when omitted (including a `getRandomValues` fallback when `randomUUID` is unavailable); `restartApp` and `updateApp` return `idempotency_key`, which is optional in their shared result types. To retain identity even if your process stops or an MCP request is cancelled before its response arrives, generate and persist the key before calling:
+Restart and update require a canonical lowercase UUIDv4 command key. Helpers generate it using Web Crypto when omitted (including a `getRandomValues` fallback when `randomUUID` is unavailable); `restartApp` and `updateApp` always return the `idempotency_key` they sent. To retain identity even if your process stops or an MCP request is cancelled before its response arrives, generate and persist the key before calling:
 
 ```ts
 import { createMaintenanceIdempotencyKey } from '@manifest-network/manifest-sdk/deploy';
@@ -322,13 +307,13 @@ const idempotencyKey = createMaintenanceIdempotencyKey();
 // Persist idempotencyKey alongside the lease and exact final manifest before dispatch.
 const result = await client.updateApp(
   { address, leaseUuid, manifest: JSON.stringify(manifest) },
-  { fredCompatibility: 'pr240', idempotencyKey, pollOptions: false },
+  { idempotencyKey, pollOptions: false },
 );
 ```
 
-Use a fresh key for each new logical command. An intentional PR240 retry uses the same key, lease, operation, and exact final payload bytes (including the result of any merge). Changing the command while retaining the key returns a conflict. Since Fred PR #243, a provider keeps the receipts of a lease's 1,024 most recent restarts and updates, plus every command still pending; an exact replay within that window returns its recorded outcome without another replacement. Never reuse a key for a new command: a key Fred has forgotten can still name an earlier release, and the provider then refuses it with a conflict. These guarantees apply only to providers implementing PR #240; opting an older provider into this mode cannot add deduplication and can break cross-origin browser requests.
+Use a fresh key for each new logical command. An intentional retry uses the same key, lease, operation, and exact final payload bytes (including the result of any merge). Changing the command while retaining the key returns a conflict. Since Fred PR #243, a provider keeps the receipts of a lease's 1,024 most recent restarts and updates, plus every command still pending; an exact replay within that window returns its recorded outcome without another replacement. Never reuse a key for a new command: a key Fred has forgotten can still name an earlier release, and the provider then refuses it with a conflict. A cross-origin browser request sends `Idempotency-Key` as a custom header, so the provider's CORS policy must allow it; Fred v0.14 does.
 
-In PR240 mode, `UPDATE_INDETERMINATE` and `RESTART_INDETERMINATE` mean the POST outcome is uncertain. A 503, timeout, or malformed response can leave a command pending that Fred executes during recovery. Since Fred PR #242, contention with other admitted lifecycle work on the lease also returns 503 rather than a 409 invalid-state refusal. An exact retry with fresh authentication joins the pending command and can keep returning 503 until that work settles. A different key is a separate command, refused while this one is pending. `MAINTENANCE_REQUEST_FAILED` preserves an unsuccessful HTTP response; even an authentication refusal cannot establish the outcome of an earlier attempt using that key. Refresh authentication for an exact retry after a 401. Errors preserve `lease_uuid`, `idempotency_key`, and `operation` in `details`; `outcome: 'accepted'` means Fred acknowledged the command, while `'unknown'` does not establish its admission or rejection. `provider_status` is included only for an actual HTTP status, not local error sentinel 0. Legacy errors retain lease/operation recovery context without a command key or same-key retry guidance; legacy update HTTP 5xx retains `UPDATE_INDETERMINATE`.
+`UPDATE_INDETERMINATE` and `RESTART_INDETERMINATE` mean the POST outcome is uncertain. A 503, timeout, or malformed response can leave a command pending that Fred executes during recovery. Since Fred PR #242, contention with other admitted lifecycle work on the lease also returns 503 rather than a 409 invalid-state refusal. An exact retry with fresh authentication joins the pending command and can keep returning 503 until that work settles. A different key is a separate command, refused while this one is pending. `MAINTENANCE_REQUEST_FAILED` preserves an unsuccessful HTTP response; even an authentication refusal cannot establish the outcome of an earlier attempt using that key. Refresh authentication for an exact retry after a 401. Errors preserve `lease_uuid`, `idempotency_key`, and `operation` in `details`; `outcome: 'accepted'` means Fred acknowledged the command, while `'unknown'` does not establish its admission or rejection. `provider_status` is included only for an actual HTTP status, not local error sentinel 0.
 
 Three provider answers are definitive. `details.provider_reason` carries the `reason` of any well-formed Fred error body (the body's `code` must equal the HTTP status), but only these exact status and reason pairs replace the guidance, in `details.next_step` (the raw `ProviderApiError` carries the same details). They still report `outcome: 'unknown'` and keep the automatic-retry veto:
 
@@ -338,17 +323,15 @@ Three provider answers are definitive. `details.provider_reason` carries the `re
 | `410 backend_storage_lost` (Fred PR #243) | An operator retired the lease's backend because its storage was irrecoverably lost; the workload and data are gone. Fred ends the lease on chain only in a later reconciliation sweep, which can be deferred, so the lease can still be ACTIVE and billing | No restart, update, or restore can succeed; deploy a new lease and restore data from your own backups. Check the lease's `chainState` with `appStatus`; you can end a lease that is still ACTIVE yourself (`closeLease` on `/orchestration`) instead of waiting |
 | `429 maintenance_capacity_reserved` (Fred PR #242) | Fred did not record the command: its shared maintenance capacity is held for tenants without pending work, and you have a command pending on another of your leases on this provider (pending work on the same lease is a `409` conflict instead) | After that work completes, retry the same command and key with fresh authentication; `Retry-After` is only a lower bound |
 
-**Legacy clients on upgraded providers.** A provider running Fred PR #240 or later refuses a keyless restart or update with `400` (`Idempotency-Key header must occur exactly once`) before recording it. In v0.13 mode the error's typed `MAINTENANCE_REQUEST_FAILED` cause, which MCP clients receive directly, states that the command did not run, and `details.next_step` names the fix. Map that provider URL to `'pr240'`: it works on every such provider. A provider still running Fred v0.14 has an alternative: its operator can list your address in `maintenance_legacy_idempotency_tenants`. Fred keys a listed tenant's keyless request by its single-use signed token, so each attempt is a new command with v0.13 semantics. The list holds exact addresses, so it suits only a fixed agent wallet, and Fred removed it after v0.14.3 (PR #312): from then on every restart and update needs the key, so `'pr240'` is the only mode whose restart and update work.
-
 **Image pinning.** Since Fred PR #242, a provider pins each admitted image to its lease and manifest. Resubmitting an unchanged manifest, including an exact retry, reuses the pinned image even if its tag has moved, and a restart reuses it too. To deploy new image content, change the image reference, preferably to a digest (`name@sha256:…`).
 
 After acceptance, waiting errors retain their original diagnosis and add the command context, including `sent: true` for the acknowledged command. Uncertain POST failures do not infer `sent`: a network failure may occur before submission or after the response is lost. The command key and outcome prevent automatic replay independently of that field. `LeaseReadinessUnconfirmedError` preserves its reason and timing fields, `ProviderApiError` with `kind: 'poll_verdict'` preserves a reported failure and its recovery guidance, and signer/configuration errors retain their original `ManifestMCPError` code and details. A call deadline remains a `TimeoutError`; explicit caller cancellation uses `OPERATION_CANCELLED`. `MAINTENANCE_WAIT_FAILED` is the fallback for an otherwise unclassified wait failure. None of these errors undoes the accepted command or authorizes automatic replay.
 
 After an earlier uncertain response, an exact replay can acknowledge a command that is still queued while the old app remains ready. Returned `ready` data and `app_status` describe lease availability; they do not prove that this particular command completed. Reconcile `app_releases` and retain the original command key when recovering.
 
-Raw `restartLease` / `updateLease` accept the key after `allowLoopback`, followed by the optional compatibility mode. For example, use `restartLease(providerUrl, leaseUuid, authToken, fetch, false, key, 'pr240')` or `updateLease(providerUrl, leaseUuid, payload, authToken, fetch, false, key, 'pr240')`. Omitting the mode selects v0.13. Raw errors remain `ProviderApiError` with recovery details and a typed maintenance cause that prevents generic automatic retry. Each request needs fresh ADR-036 authentication even when reusing its command key.
+Raw `restartLease` / `updateLease` accept the key after `allowLoopback` and generate one when it is omitted. For example, use `restartLease(providerUrl, leaseUuid, authToken, fetch, false, key)` or `updateLease(providerUrl, leaseUuid, payload, authToken, fetch, false, key)`. Raw errors remain `ProviderApiError` with recovery details and a typed maintenance cause that prevents generic automatic retry. Each request needs fresh ADR-036 authentication even when reusing its command key.
 
-MCP operators select the mode with `MANIFEST_FRED_COMPATIBILITY=pr240`, `v0.13`, or a JSON provider URL map such as `'{"https://upgraded-provider.example":"pr240"}'`. A `FredMCPServer` constructor's `fredCompatibility` option takes precedence over the environment; neither is set by a mutation tool's caller. Under PR240, `restart_app` / `update_app` accept `idempotency_key` and return it in structured success data or JSON error `details`. Omitting it requests a new command, so MCP annotations remain non-idempotent. Under v0.13, supplied keys are rejected and results omit them. The definitive answers above reach MCP clients as `MAINTENANCE_REQUEST_FAILED` with the same `provider_reason` and `next_step` details in either mode.
+MCP operators leave `MANIFEST_FRED_COMPATIBILITY` unset. It no longer selects anything; the fred and agent servers only check it at startup, accepting and ignoring `pr240` or a JSON provider URL map whose values are all `pr240`, and failing with `INVALID_CONFIG` on any other value, including `v0.13`, so that a provider configured for the removed protocol is reported instead of silently addressed with the other one. `restart_app` / `update_app` accept `idempotency_key` and return it in structured success data or JSON error `details`. Omitting it requests a new command, so MCP annotations remain non-idempotent. The definitive answers above reach MCP clients as `MAINTENANCE_REQUEST_FAILED` with the same `provider_reason` and `next_step` details.
 
 ## Restoring a closed lease
 
@@ -425,7 +408,7 @@ const ingress: PortConfig = { ingress: true };
 const manifest = buildManifest({ image: 'nginx:1.25', ports: { '80/tcp': ingress }, env: { FOO: 'bar' } });
 ```
 
-`mergeManifest` applies UI-shaped edits onto an existing manifest while preserving fields the editor doesn't touch; `validateManifest` / `parseStackManifest` / `getServiceNames` support preview UIs. `validateManifest(value, compatibility?)` and `buildManifestPreview(input, compatibility?)` default to v0.13; pass `'pr240'` for its stricter Compose/Unicode reserved-label and user-syntax rules. Preview results name the applied policy in `validation.fred_compatibility`, including on invalid candidates. Deploy/update select policy using the resolved provider URL before any mutation. Standalone MCP preview inherits a configured global mode; with a provider map it uses v0.13 because no provider has been selected yet. Preview success therefore does not replace deployment validation. Orchestrated deployment resolves the selected provider's policy before previewing, repeats this after plan edits, and exposes the result through `Plan.manifestValidation` and the rendered confirmation plan. Vendored schema artifacts remain pinned to PR240 for source-drift checks, independently of the runtime default.
+`mergeManifest` applies UI-shaped edits onto an existing manifest while preserving fields the editor doesn't touch; `validateManifest` / `parseStackManifest` / `getServiceNames` support preview UIs. `validateManifest(value)` and `buildManifestPreview(input)` apply Fred v0.14's admission rules, including its Compose/Unicode reserved-label, user-syntax and health-check timing checks. Preview results report `validation.valid` and `validation.errors`, including on invalid candidates. Deploy/update apply the same rules before any mutation, and the provider's own admission remains authoritative. Orchestrated deployment validates before previewing, repeats this after plan edits, and exposes the result through `Plan.manifestValidation` and the rendered confirmation plan. Vendored schema artifacts remain pinned to the Fred submodule for source-drift checks.
 
 A deploy accepts at most **1 MiB** of manifest JSON. Update sends the manifest base64-encoded inside a JSON request, so its maximum raw manifest is **786,420 bytes**; both limits fit Fred's default 1 MiB inbound request cap exactly. When sending raw JSON, integer fields must use integer tokens (`3`, `1000000000`), not mathematically integral decimal/exponent spellings (`3.0`, `1e9`), because Fred decodes them into Go integer types.
 
@@ -621,6 +604,30 @@ const { balance } = await client.query.cosmos.bank.v1beta1.balance({ address, de
 - **`client.query` bypasses the rate limiter.** Only the typed reads (`getLease`, `getBalance`, …) acquire a token from the client's token bucket. Prefer a typed read where one exists; reach for `client.query` for the 1:1 passthroughs (`creditAccount`, `creditAddress`, single-denom `bank.balance`, …) that have no branded wrapper — wrapping those would just re-implement manifestjs.
 - **CosmWasm query bytes.** `smartContractState().data` contains UTF-8 JSON bytes for any valid JSON value, including strings, numbers, booleans and null; decode the bytes and parse the JSON to recover the contract result. Contract-defined object keys are preserved. `rawContractState().data` instead contains raw bytes and need not be valid UTF-8 or JSON.
 - **Unsupported over REST.** `cosmos.orm.query.v1alpha1` and `liftedinit.manifest.v1` throw `UNSUPPORTED_QUERY` on property access (no LCD support / no query service). Neither has an app-facing read; everything else routes.
+
+### Settlement streams (manifest-ledger v2.5.0)
+
+From manifest-ledger v2.5.0 the chain settles billing per **stream**: one stream for each provider, tenant and denom, summing the rate of the ACTIVE leases the tenant holds with that provider in that denom. The SDK adds nothing to the two stream queries, so they are reached through `client.query` (they need ManifestJS 5):
+
+```ts
+const billing = client.query.liftedinit.billing.v1;
+
+// What a tenant pays each provider. `streamsByProvider({ providerUuid })` is the provider's view.
+const { streams, pagination } = await billing.streamsByTenant({ tenant });
+for (const { providerUuid, denom, state } of streams) {
+  // state.rate: per-second rate, state.leaseCount: ACTIVE leases in the stream,
+  // state.lastSettledAt: accrual is settled up to this time,
+  // state.exhaustedAt: set once the tenant's credit ran out for this stream.
+}
+```
+
+Each response is one page: pass `pagination.nextKey` back as the next request's `pagination.key` until it is empty. A chain before v2.5.0 has no such query and rejects the call; as of 2026-12-08 every Manifest network runs v2.4.0, so plan for both. What changes for an app on v2.5.0:
+
+- **A stream whose `exhaustedAt` is set is frozen.** The chain closes its leases over the next blocks, and a top-up made after the freeze does not save them: the new credit is not spent on the frozen stream. Warn from `creditEstimate` before the credit runs out; `stream_exhausted` is already too late.
+- **Reads do not settle.** A stream whose tenant has run out of credit stays unfrozen, and its leases stay ACTIVE, until a transaction settles it (a withdrawal, an acknowledgement or a close).
+- **`Lease.lastSettledAt` is never set**, and is optional in ManifestJS 5. With ManifestJS 4 a v2.5.0 lease read over RPC decoded it as the current time. Read `state.lastSettledAt` of the lease's stream instead.
+- **`lease_auto_closed` is a block event** on v2.5.0, not a transaction event. Subscribe with `tm.event='NewBlockEvents'`.
+- **A close pays out the stream.** `MsgCloseLease` settles the lease's stream, and a gas simulation that runs right after another settlement of that stream leaves the payout out (about 28,400 gas). The default gas multiplier of 1.5 covers it: a measured close used 162,634 of 214,037 gas. With `gasMultiplier` (`COSMOS_GAS_MULTIPLIER`) close to 1, a close can run out of gas, and it is not retried.
 
 ## Faucet
 

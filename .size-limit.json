@@ -13,7 +13,7 @@
     "import": "{ resolveSku }",
     "ignore": ["crypto"],
     "gzip": true,
-    "limit": "26851 B"
+    "limit": "27991 B"
   },
   {
     "name": "manifest-sdk /deploy",
@@ -21,7 +21,7 @@
     "import": "{ deployApp }",
     "ignore": ["crypto"],
     "gzip": true,
-    "limit": "1042242 B"
+    "limit": "1044107 B"
   },
   {
     "name": "manifest-sdk root client",
@@ -29,6 +29,6 @@
     "import": "{ createManifestClient }",
     "ignore": ["crypto"],
     "gzip": true,
-    "limit": "1029632 B"
+    "limit": "1031485 B"
   }
 ]

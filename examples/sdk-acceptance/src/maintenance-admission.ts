@@ -1,69 +1,7 @@
 type Operation = 'restart' | 'update';
 
 /**
- * Fred v0.13.0 (8f0cbd94), devnet only. Its backend actor rejects an invalid
- * restart/update before launching the worker (leasesm/lease_actor.go), and the
- * provider maps that exact refusal to 409 (internal/api/handlers.go). There is
- * no command-key deduplication: never retry an uncertain or accepted request.
- */
-export async function submitLegacyDevnetMaintenance<T>(options: {
-  operation: Operation;
-  submit: () => Promise<T>;
-  reconcile: () => Promise<boolean>;
-}): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await options.submit();
-    } catch (error) {
-      if (!legacyAdmissionRefusal(error, options.operation) || attempt === 4)
-        throw error;
-      await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1000));
-      if (!(await options.reconcile().catch(() => false))) throw error;
-    }
-  }
-}
-
-function legacyAdmissionRefusal(error: unknown, operation: Operation): boolean {
-  if (typeof error !== 'object' || error === null) return false;
-  const failure = error as {
-    name?: unknown;
-    code?: unknown;
-    status?: unknown;
-    kind?: unknown;
-    message?: unknown;
-    details?: Record<string, unknown>;
-    cause?: { code?: unknown };
-  };
-  const details = failure.details;
-  const classified =
-    failure.code === 'MAINTENANCE_REQUEST_FAILED' ||
-    (failure.name === 'ProviderApiError' &&
-      failure.status === 409 &&
-      failure.kind === 'http' &&
-      failure.cause?.code === 'MAINTENANCE_REQUEST_FAILED');
-  if (
-    !classified ||
-    details?.provider_status !== 409 ||
-    details.provider_error_kind !== 'http' ||
-    details.operation !== operation ||
-    details.outcome !== 'unknown' ||
-    details.idempotency_key !== undefined ||
-    typeof failure.message !== 'string'
-  )
-    return false;
-  const marker = failure.message.lastIndexOf(' Cause: ');
-  try {
-    const body = JSON.parse(
-      marker === -1 ? failure.message : failure.message.slice(marker + 8),
-    );
-    return body.code === 409 && body.error === `invalid state for ${operation}`;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Devnet harness only, tied to the pinned Fred main 4c689e9 (its 503 semantics
+ * Devnet harness only, tied to the pinned Fred main d9614e3 (its 503 semantics
  * come from PRs #242, #243 and #305). Never use this policy for an unknown provider
  * or an earlier uncertain attempt. Recognized answers
  * for the current key (placement/maintenance_application.go, api/handlers.go):

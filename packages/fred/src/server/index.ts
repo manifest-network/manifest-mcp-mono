@@ -17,9 +17,8 @@ import {
 } from '@manifest-network/manifest-mcp-core';
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { FredCompatibilityConfig } from '../compatibility.js';
+import { assertFredCompatibilityEnvUnused } from '../compatibility.js';
 import { AuthTokenService } from '../http/auth-token-service.js';
-import { serverFredCompatibility } from './compatibility.js';
 import { FRED_FETCH_GUARDED_ENV, resolveGuardedFetch } from './fetch-gate.js';
 import { registerPrompts } from './register-prompts.js';
 import { registerResources } from './register-resources.js';
@@ -27,10 +26,8 @@ import { registerTools } from './register-tools.js';
 
 export type { ManifestMCPServerOptions } from '@manifest-network/manifest-mcp-core';
 
-export interface FredMCPServerOptions extends ManifestMCPServerOptions {
-  /** Overrides MANIFEST_FRED_COMPATIBILITY; unset defaults to v0.13. */
-  readonly fredCompatibility?: FredCompatibilityConfig;
-}
+/** The fred server takes the shared server options; the name is kept as its public options type. */
+export type FredMCPServerOptions = ManifestMCPServerOptions;
 
 export class FredMCPServer {
   private mcpServer: McpServer;
@@ -39,8 +36,8 @@ export class FredMCPServer {
   private authTokens: AuthTokenService;
 
   constructor(options: FredMCPServerOptions) {
-    const fredCompatibility = serverFredCompatibility(
-      options.fredCompatibility,
+    // Refuse a leftover Fred v0.13 selection before any client is built.
+    assertFredCompatibilityEnvUnused(
       typeof process !== 'undefined'
         ? process.env.MANIFEST_FRED_COMPATIBILITY
         : undefined,
@@ -102,7 +99,6 @@ export class FredMCPServer {
       authTokens: this.authTokens,
       fetchFn,
       allowLoopback: !guarded,
-      fredCompatibility,
     });
     registerResources({
       mcpServer: this.mcpServer,

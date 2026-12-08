@@ -11,17 +11,18 @@ permissions:
 
 jobs:
   e2e:
-    name: E2E (${{ matrix.fred }})
+    name: E2E (${{ matrix.stack }})
     runs-on: ubuntu-24.04
     # Allow Docker installation and fresh authority startup before the full suite.
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        fred: ['v0.13', 'pr240']
+        # production: Fred v0.14.3 + manifest-ledger v2.4.0, what the networks
+        # run. next: the submodule pins (Fred main + manifest-ledger v2.5.0).
+        stack: ['production', 'next']
     env:
-      FRED_COMPATIBILITY: ${{ matrix.fred }}
-      MANIFEST_FRED_COMPATIBILITY: ${{ matrix.fred }}
+      E2E_STACK: ${{ matrix.stack }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,18 +30,27 @@ jobs:
           submodules: recursive
           ssh-key: ${{ secrets.FRED_DEPLOY_KEY }}
 
-
-      # Keep the schema/provenance submodule at PR #240. Legacy images use an
-      # independent ignored checkout of the immutable v0.13.0 commit.
-      - name: Checkout Fred v0.13.0 separately
-        if: matrix.fred == 'v0.13'
+      # The production stack builds the releases the Manifest networks run from
+      # independent ignored checkouts of their immutable commits. The submodules
+      # (schema and provenance source) stay on what comes next.
+      - name: Checkout production Fred v0.14.3
+        if: matrix.stack == 'production'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: manifest-network/fred
-          ref: 8f0cbd9431b482732d60d81fb59f94a37cd06486
-          path: e2e/.fred-v013
+          ref: d121e2635c670ed981720b7fccbc24d4c433ef69
+          path: e2e/.production/fred
           ssh-key: ${{ secrets.FRED_DEPLOY_KEY }}
+
+      - name: Checkout production manifest-ledger v2.4.0
+        if: matrix.stack == 'production'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: manifest-network/manifest-ledger
+          ref: 43e2e1abd00bf7a6b1c18c447f708cddbb61d3a8
+          path: e2e/.production/manifest-ledger
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -81,7 +91,7 @@ jobs:
       - name: Run E2E tests
         run: npm run test:e2e
 
-      # Preserve each version's state; PR #240 also verifies both authorities.
+      # Each stack must reopen its own chain data and provider authority.
       - name: Verify devnet restart preserves authority
         timeout-minutes: 10
         env:
@@ -98,7 +108,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-logs-${{ matrix.fred }}
+          name: e2e-logs-${{ matrix.stack }}
           path: e2e-logs.txt
 
       - name: Teardown

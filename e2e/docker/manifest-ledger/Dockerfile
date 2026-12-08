@@ -1,5 +1,12 @@
 # Build stage - compile manifestd from source
-FROM golang:1.25-alpine AS go-builder
+#
+# Pinned to the exact patch that submodules/manifest-ledger's go.mod names as its
+# toolchain (v2.5.0: `go 1.26.0`, `toolchain go1.26.11`). These images set
+# GOTOOLCHAIN=local, so a builder older than the `go` line fails at
+# `go mod download`. Bump this line with any gitlink move that changes it. The
+# production stack builds manifest-ledger v2.4.0 with it too (`toolchain
+# go1.26.10`): a newer patch of the same minor satisfies an older directive.
+FROM golang:1.26.11-alpine AS go-builder
 
 SHELL ["/bin/sh", "-ecuxo", "pipefail"]
 
@@ -32,10 +39,25 @@ RUN LEDGER_ENABLED=false BUILD_TAGS=muslc LINK_STATICALLY=true make build \
   && echo "Ensuring binary is statically linked ..." \
   && (file /code/build/manifestd | grep "statically linked")
 
+# Record the store layout this binary expects: every x/ module's consensus
+# version, as `billing-3,manifest-1,sku-1`. The devnet never runs a scheduled
+# upgrade, so no store migration runs there; init_chain.sh compares this record
+# with the one in existing chain data and refuses a mismatch. It is derived from
+# the source the binary was built from, so it cannot drift from a ledger pin. A
+# module whose version cannot be read fails the build instead of being skipped.
+RUN for module in x/*/module.go; do \
+      version=$(sed -n 's/^[[:space:]]*ConsensusVersion[[:space:]]*=[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p' "$module"); \
+      case "$version" in ''|*[!0-9]*) echo "Cannot read one ConsensusVersion from $module" >&2; exit 1 ;; esac; \
+      name=${module#x/}; \
+      echo "${name%/module.go}-$version"; \
+    done | sort | tr '\n' ',' | sed 's/,$//' > build/chain-state-version \
+  && grep -Eq '^[a-z0-9]+-[0-9]+(,[a-z0-9]+-[0-9]+)*$' build/chain-state-version
+
 # Runtime stage
 FROM alpine:3.22
 
 COPY --from=go-builder /code/build/manifestd /usr/bin/manifestd
+COPY --from=go-builder /code/build/chain-state-version /usr/local/share/chain-state-version
 
 # Install runtime dependencies
 RUN apk add --no-cache curl make bash jq sed openssl

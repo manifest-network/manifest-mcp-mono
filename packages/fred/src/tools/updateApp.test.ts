@@ -15,9 +15,7 @@ import {
 import { sealedFetchProbe } from '@manifest-network/manifest-mcp-core/__test-utils__/fetch-probe.js';
 import { makeMockQueryClient } from '@manifest-network/manifest-mcp-core/__test-utils__/mocks.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { FredCompatibilityConfig } from '../compatibility.js';
 import type { FredAuthCtx } from '../ctx.js';
-import { ProviderApiError } from '../http/provider.js';
 import { updateApp } from './updateApp.js';
 import {
   MAX_MANIFEST_BYTES,
@@ -27,6 +25,7 @@ import {
 const LEASE_UUID = '550e8400-e29b-41d4-a716-446655440000';
 const PROVIDER_URL = 'https://provider.example.com';
 const ADDR = 'manifest1abc';
+const KEY = '77228fd4-4149-4981-83a8-21b4f6a2f681';
 
 const READY = { state: 'LEASE_STATE_ACTIVE', provision_status: 'ready' };
 const PENDING = { state: 'LEASE_STATE_PENDING' };
@@ -241,53 +240,26 @@ describe('updateApp', () => {
   });
 
   it.each([
-    { config: undefined, override: undefined, allowed: true },
-    {
-      config: { [PROVIDER_URL]: 'pr240' },
-      override: undefined,
-      allowed: false,
-    },
-    { config: 'pr240', override: 'v0.13' as const, allowed: true },
-    { config: 'v0.13', override: 'pr240' as const, allowed: false },
+    { labels: { 'com.docker.compose.project': 'tenant' } },
+    { user: '1000:1000:1000' },
   ])(
-    'validates the merged payload against the selected provider contract: %j',
-    async ({ config, override, allowed }) => {
-      const ctx = {
-        ...makeCtx(activeQc()),
-        fredCompatibility: config as FredCompatibilityConfig | undefined,
-      };
-      const result = updateApp(
-        ctx,
-        {
-          address: ADDR,
-          leaseUuid: LEASE_UUID,
-          manifest: '{"image":"nginx:2"}',
-          existingManifest: JSON.stringify({
-            image: 'nginx:1',
-            labels: { 'com.docker.compose.project': 'tenant' },
-            user: '1000:1000:1000',
-          }),
-        },
-        {
-          providerUrl: PROVIDER_URL,
-          pollOptions: false,
-          fredCompatibility: override,
-        },
-      );
-      if (allowed) {
-        await expect(result).resolves.toMatchObject({ status: 'updated' });
-        expect(sentManifest()).toMatchObject({
-          image: 'nginx:2',
-          labels: { 'com.docker.compose.project': 'tenant' },
-          user: '1000:1000:1000',
-        });
-      } else {
-        await expect(result).rejects.toMatchObject({
-          code: ManifestMCPErrorCode.INVALID_CONFIG,
-        });
-        expect(mockGetAuthToken).not.toHaveBeenCalled();
-        expect(wire.calls).toHaveLength(0);
-      }
+    'refuses a merged payload that carries %j forward from existing_manifest',
+    async (carried) => {
+      await expect(
+        updateApp(
+          makeCtx(activeQc()),
+          {
+            address: ADDR,
+            leaseUuid: LEASE_UUID,
+            manifest: '{"image":"nginx:2"}',
+            existingManifest: JSON.stringify({ image: 'nginx:1', ...carried }),
+          },
+          { providerUrl: PROVIDER_URL, pollOptions: false },
+        ),
+      ).rejects.toMatchObject({ code: ManifestMCPErrorCode.INVALID_CONFIG });
+      // Local validation runs before the token mint and the destructive POST.
+      expect(mockGetAuthToken).not.toHaveBeenCalled();
+      expect(wire.calls).toHaveLength(0);
     },
   );
 
@@ -561,8 +533,16 @@ describe('updateApp', () => {
       `${PROVIDER_URL}/v1/leases/${LEASE_UUID}/update`,
     );
     expect(wire.calls[0]?.init.method).toBe('POST');
+    // No caller key: one is generated, sent, and returned for an exact retry.
+    const sentKey = new Headers(wire.calls[0]?.init.headers).get(
+      'Idempotency-Key',
+    );
+    expect(sentKey).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
     expect(result).toEqual({
       lease_uuid: LEASE_UUID,
+      idempotency_key: sentKey,
       status: 'updated',
       ready: {
         state: LeaseState.LEASE_STATE_ACTIVE,
@@ -579,13 +559,14 @@ describe('updateApp', () => {
         leaseUuid: LEASE_UUID,
         manifest: '{"image":"nginx","ports":{}}',
       },
-      { pollOptions: false },
+      { pollOptions: false, idempotencyKey: KEY },
     );
 
     // `/status` IS routed, so this counts requests rather than relying on a refusal.
     expect(urls()).toEqual(['update']);
     expect(result).toEqual({
       lease_uuid: LEASE_UUID,
+      idempotency_key: KEY,
       status: 'updated',
     });
   });
@@ -724,9 +705,9 @@ describe('updateApp', () => {
     expect(wire.calls).toHaveLength(0);
   });
 
-  // The default legacy contract preserves provider errors and the existing
-  // update-5xx verdict, without suggesting command deduplication is available.
-  describe('legacy POST errors preserve provider diagnostics and uncertainty', () => {
+  // A failed POST never establishes the command's outcome: a 5xx keeps the
+  // update-5xx verdict, and every error names the key an exact retry needs.
+  describe('POST errors preserve provider diagnostics and uncertainty', () => {
     /** Point `/update` at a status, leaving `/status` routed so a poll would work. */
     function routeUpdateFailure(status: number, text: string): void {
       wire = sealedFetchProbe({
@@ -741,14 +722,22 @@ describe('updateApp', () => {
       const err = await updateApp(
         makeCtx(activeQc()),
         { address: ADDR, leaseUuid: LEASE_UUID, manifest: '{"image":"nginx"}' },
-        { pollOptions: false },
+        { pollOptions: false, idempotencyKey: KEY },
       ).catch((e: unknown) => e);
 
       expect(err).toBeInstanceOf(ManifestMCPError);
       expect((err as ManifestMCPError).code).toBe(
         ManifestMCPErrorCode.UPDATE_INDETERMINATE,
       );
+      expect((err as ManifestMCPError).details).toMatchObject({
+        lease_uuid: LEASE_UUID,
+        idempotency_key: KEY,
+        provider_status: 500,
+        outcome: 'unknown',
+      });
       const msg = (err as ManifestMCPError).message;
+      // The exact-retry handle is in the prose a model reads, not only in details.
+      expect(msg).toContain(KEY);
       // Must NOT assert the update landed, and must NOT assert it didn't.
       expect(msg).toMatch(/may already be applied|may or may not/i);
       // Must point at the reads that resolve the doubt...
@@ -777,7 +766,7 @@ describe('updateApp', () => {
       );
     });
 
-    it('409 preserves the legacy ProviderApiError contract', async () => {
+    it('409 → MAINTENANCE_REQUEST_FAILED with the provider answer and the command key', async () => {
       routeUpdateFailure(
         409,
         '{"error":"lease is in an invalid state","code":409}',
@@ -786,16 +775,18 @@ describe('updateApp', () => {
       const err = await updateApp(
         makeCtx(activeQc()),
         { address: ADDR, leaseUuid: LEASE_UUID, manifest: '{"image":"nginx"}' },
-        { pollOptions: false },
+        { pollOptions: false, idempotencyKey: KEY },
       ).catch((e: unknown) => e);
 
-      expect(err).toBeInstanceOf(ProviderApiError);
+      expect(err).toBeInstanceOf(ManifestMCPError);
       expect(err).toMatchObject({
-        status: 409,
-        kind: 'http',
+        code: ManifestMCPErrorCode.MAINTENANCE_REQUEST_FAILED,
         details: {
           lease_uuid: LEASE_UUID,
+          idempotency_key: KEY,
+          operation: 'update',
           provider_status: 409,
+          provider_error_kind: 'http',
           outcome: 'unknown',
         },
       });

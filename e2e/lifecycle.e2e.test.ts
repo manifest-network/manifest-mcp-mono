@@ -1,10 +1,6 @@
 import { LeaseState } from '@manifest-network/manifest-mcp-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import {
-  submitDevnetMaintenance,
-  submitLegacyDevnetMaintenance,
-} from '../examples/sdk-acceptance/src/maintenance-admission.js';
-import { fredCompatibility } from './helpers/fred-compatibility.js';
+import { submitDevnetMaintenance } from '../examples/sdk-acceptance/src/maintenance-admission.js';
 import { assertWireKeys } from './helpers/fred-wire-golden.js';
 import { MCPTestClient } from './helpers/mcp-client.js';
 
@@ -41,13 +37,9 @@ function expectNewActiveRelease(
 }
 
 function expectMaintenanceKey(result: { idempotency_key?: string }) {
-  if (fredCompatibility === 'pr240') {
-    expect(result.idempotency_key).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-    );
-  } else {
-    expect(result).not.toHaveProperty('idempotency_key');
-  }
+  expect(result.idempotency_key).toMatch(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+  );
 }
 
 describe('Deploy lifecycle', () => {
@@ -82,22 +74,16 @@ describe('Deploy lifecycle', () => {
         JSON.stringify(current) === JSON.stringify(before)
       );
     };
-    return fredCompatibility === 'pr240'
-      ? submitDevnetMaintenance<T>({
-          operation,
-          createKey: () => crypto.randomUUID(),
-          submit: (key) =>
-            fredClient.callTool(`${operation}_app`, {
-              ...input,
-              idempotency_key: key,
-            }),
-          reconcile,
-        })
-      : submitLegacyDevnetMaintenance<T>({
-          operation,
-          submit: () => fredClient.callTool(`${operation}_app`, input),
-          reconcile,
-        });
+    return submitDevnetMaintenance<T>({
+      operation,
+      createKey: () => crypto.randomUUID(),
+      submit: (key) =>
+        fredClient.callTool(`${operation}_app`, {
+          ...input,
+          idempotency_key: key,
+        }),
+      reconcile,
+    });
   };
 
   beforeAll(async () => {
@@ -389,7 +375,6 @@ describe('Deploy lifecycle', () => {
     // Ready also describes a successful rollback; require this new release to
     // be active before testing that a replay leaves release history unchanged.
     expectNewActiveRelease(beforeUpdate, beforeReplay);
-    if (fredCompatibility === 'v0.13') return;
 
     const replay = await fredClient.callTool<{ idempotency_key: string }>(
       'update_app',
@@ -474,7 +459,6 @@ describe('Deploy lifecycle', () => {
       { lease_uuid: leaseUuid },
     );
     expectNewActiveRelease(beforeRestart, beforeReplay);
-    if (fredCompatibility === 'v0.13') return;
     const replay = await fredClient.callTool<{ idempotency_key: string }>(
       'restart_app',
       exactInput,

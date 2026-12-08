@@ -13,7 +13,10 @@ function fredError(status: number, body: string) {
   } as const;
 }
 
-/** A keyless restart/update refused by a PR #240 or newer provider. */
+/**
+ * A keyless restart/update refused by Fred v0.14 or newer. This client always
+ * sends a key, so the body serves as a real Fred error that carries no `reason`.
+ */
 export const KEY_REQUIRED = fredError(
   400,
   '{"error":"Idempotency-Key header must occur exactly once","code":400}',

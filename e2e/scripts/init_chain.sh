@@ -8,13 +8,37 @@ update_test_genesis () {
   cat $HOME_DIR/config/genesis.json | jq "$1" > $HOME_DIR/config/tmp_genesis.json && mv $HOME_DIR/config/tmp_genesis.json $HOME_DIR/config/genesis.json
 }
 
+SHARED_DIR=${SHARED_DIR:-/shared}
+
+# A devnet's chain data belongs to the stack and ledger version that wrote it.
+# Restarting the devnet starts this image's binary on the existing chain data
+# and never runs a scheduled upgrade, so a store migration never runs here:
+# billing 2 -> 3 (manifest-ledger v2.5.0) creates the settlement streams, and
+# without it an ACTIVE lease has no stream, a provider withdrawal leaves its
+# earnings out and its close pays nothing. The image records the consensus
+# version of every ledger module (x/) it was built from; chain data written by
+# the other stack or at other versions is refused, never reopened.
+CHAIN_STATE_VERSION_FILE=${CHAIN_STATE_VERSION_FILE:-/usr/local/share/chain-state-version}
+if [ -z "${DEVNET_STACK:-}" ] || [ ! -s "$CHAIN_STATE_VERSION_FILE" ]; then
+    echo 'ERROR: this chain image or its Compose service predates the chain state record; rebuild and start with e2e/scripts/devnet.sh.' >&2
+    exit 1
+fi
+CHAIN_STATE_VERSION="$DEVNET_STACK $(cat "$CHAIN_STATE_VERSION_FILE")"
+CHAIN_STATE_MARKER="$HOME_DIR/devnet-chain-state-version"
+
 # Check if chain is already initialized
 if [ -f "$HOME_DIR/config/genesis.json" ]; then
+    FOUND_CHAIN_STATE_VERSION=$(cat "$CHAIN_STATE_MARKER" 2>/dev/null || true)
+    if [ "$FOUND_CHAIN_STATE_VERSION" != "$CHAIN_STATE_VERSION" ]; then
+        echo "ERROR: chain state '${FOUND_CHAIN_STATE_VERSION:-missing}' does not match required '$CHAIN_STATE_VERSION'; this devnet's chain data was written by the other stack or another manifest-ledger version, or never finished initializing, and the devnet runs no upgrade migration. Recreate the disposable devnet and XFS image together (docs/e2e-setup.md)." >&2
+        exit 1
+    fi
+
     echo "=== Chain already initialized, starting node ==="
 
     # Copy keyring to shared volume (in case it was cleared)
-    mkdir -p /shared/keyring
-    cp -r $HOME_DIR/keyring-test /shared/keyring/ 2>/dev/null || true
+    mkdir -p "$SHARED_DIR/keyring"
+    cp -r $HOME_DIR/keyring-test "$SHARED_DIR/keyring/" 2>/dev/null || true
 
     # Start the node
     POA_ADMIN_ADDRESS=${POA_ADMIN_ADDRESS} $BINARY start --home=${HOME_DIR} --pruning=nothing --minimum-gas-prices=0${DENOM} --rpc.laddr="tcp://0.0.0.0:$RPC" --api.enabled-unsafe-cors
@@ -144,8 +168,13 @@ sed -i 's/timeout_commit = "5s"/timeout_commit = "'$TIMEOUT_COMMIT'"/g' $HOME_DI
 echo "=== Copying keyring for providerd ==="
 
 # Copy keyring to shared volume so providerd can access it
-mkdir -p /shared/keyring
-cp -r $HOME_DIR/keyring-test /shared/keyring/
+mkdir -p "$SHARED_DIR/keyring"
+cp -r $HOME_DIR/keyring-test "$SHARED_DIR/keyring/"
+
+# Last step of initialization: chain data without this record is refused at
+# the next start, so an interrupted initialization is never mistaken for a
+# complete chain.
+echo "$CHAIN_STATE_VERSION" > "$CHAIN_STATE_MARKER"
 
 echo "=== Starting node ==="
 

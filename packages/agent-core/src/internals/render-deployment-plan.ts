@@ -224,8 +224,7 @@ export function renderDeploymentPlan(
   const validation = input.plan.manifestValidation;
   if (validation !== undefined) {
     lines.push(
-      `  Fred manifest validation:  ${validation.valid ? 'valid' : 'INVALID'} ` +
-        `(policy ${sanitizeForDisplay(validation.fred_compatibility, 16, '(unknown)')})`,
+      `  Fred manifest validation:  ${validation.valid ? 'valid' : 'INVALID'}`,
     );
     if (!validation.valid) {
       lines.push(

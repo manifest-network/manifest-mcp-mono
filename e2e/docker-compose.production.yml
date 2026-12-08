@@ -1,0 +1,36 @@
+# Production stack: the releases the Manifest networks run today, Fred v0.14.3
+# and manifest-ledger v2.4.0. They are built from separate checkouts under
+# e2e/.production, so the submodules keep tracking what comes next.
+#
+# scripts/devnet.sh adds this file when E2E_STACK=production and verifies both
+# checkouts' commits before building. Never pass it to Compose by hand on a
+# devnet the other stack created: see docs/e2e-setup.md.
+#
+# Each image carries its stack in its tag, so starting one stack can never run
+# the other stack's binaries from a stale build.
+services:
+  chain:
+    image: mcp-e2e-chain:production
+    build:
+      context: ./.production/manifest-ledger
+      dockerfile: ../../docker/manifest-ledger/Dockerfile
+    environment:
+      - DEVNET_STACK=production
+
+  init:
+    image: mcp-e2e-chain:production
+    build:
+      context: ./.production/manifest-ledger
+      dockerfile: ../../docker/manifest-ledger/Dockerfile
+
+  placement-init:
+    image: mcp-e2e-fred:production
+    build:
+      context: ./.production/fred
+      dockerfile: ../../docker/fred/Dockerfile
+
+  providerd:
+    image: mcp-e2e-fred:production
+    build:
+      context: ./.production/fred
+      dockerfile: ../../docker/fred/Dockerfile

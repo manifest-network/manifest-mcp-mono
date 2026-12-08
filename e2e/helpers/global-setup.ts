@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { composeArgs } from './fred-compatibility.js';
+import { composeArgs } from './stack.js';
 
 const CERT_DIR = resolve(import.meta.dirname, '..', '.tls');
 const CERT_PATH = resolve(CERT_DIR, 'cert.pem');

@@ -228,6 +228,18 @@ export const QUERY_MODULES = {
           'Query withdrawable amount for a provider, one page at a time (sum the pages until nextKey is absent)',
       },
       {
+        name: 'streams-by-provider',
+        description:
+          'Query the settlement streams of a provider, one per tenant and denom, one page at a time (follow nextKey). Needs a chain on manifest-ledger v2.5.0 or later',
+        args: '<provider-uuid> [--limit <1-1000>] [--key <base64-cursor>]',
+      },
+      {
+        name: 'streams-by-tenant',
+        description:
+          'Query the settlement streams a tenant pays, one per provider and denom, one page at a time (follow nextKey). Needs a chain on manifest-ledger v2.5.0 or later',
+        args: '<tenant-address> [--limit <1-1000>] [--key <base64-cursor>]',
+      },
+      {
         name: 'credit-estimate',
         description: 'Query credit estimate for a tenant',
       },

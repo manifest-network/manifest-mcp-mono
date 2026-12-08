@@ -167,9 +167,8 @@ function buildFakeClient(opts: { onSubscribeComplete?: 'active' | 'failure' }) {
 // real param types — never `as never` (that erases the spread shape).
 const baseOpts = (): Pick<
   AcceptanceOpts,
-  'config' | 'walletProvider' | 'fetch' | 'fredCompatibility'
+  'config' | 'walletProvider' | 'fetch'
 > => ({
-  fredCompatibility: 'pr240',
   config: { chainId: 'manifest-devnet' } as AcceptanceOpts['config'],
   walletProvider: {
     __wallet: true,
@@ -205,24 +204,23 @@ describe('runAcceptanceFlow (mocked SDK)', () => {
       config: opts.config,
       walletProvider: opts.walletProvider,
       fetch: opts.fetch,
-      fredCompatibility: 'pr240',
       // The compose devnet's providerd is on loopback, so the flow opts in.
       allowLoopback: true,
     });
   });
 
-  it('defaults to v0.13 and sends no maintenance command keys', async () => {
+  it('sends each restart and update with its own generated command key', async () => {
     const client = buildFakeClient({ onSubscribeComplete: 'active' });
     h.createFredClient.mockResolvedValue(client);
-    const { fredCompatibility: _mode, ...opts } = baseOpts();
-    await runAcceptanceFlow({ ...opts, variant: 'single' });
-    expect(h.createFredClient).toHaveBeenCalledWith(
-      expect.objectContaining({ fredCompatibility: 'v0.13' }),
-    );
+    await runAcceptanceFlow({ ...baseOpts(), variant: 'single' });
     for (const command of [h.restartApp, h.updateApp]) {
       expect(command).toHaveBeenCalledTimes(1);
-      expect(command.mock.calls[0][2]).not.toHaveProperty('idempotencyKey');
+      expect(command.mock.calls[0][2]).toMatchObject({
+        idempotencyKey: 'test-command-key',
+      });
     }
+    // One key per command: a restart's key is never reused for the update.
+    expect(h.createMaintenanceIdempotencyKey).toHaveBeenCalledTimes(2);
   });
 
   it('(b) resolves the credit denom from getSKUs (docker-micro basePrice.denom) and funds with it', async () => {

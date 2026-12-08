@@ -59,9 +59,9 @@
     },
     {
       "name": "@manifest-network/manifestjs",
-      "version": "4.0.0",
-      "integrity": "sha512-UfK1lteQ/gNpHjAUVY/z/xMJ38XNAQCFeiFZIZB046hUfpUI0AXlBSZzTFFls4dl68A9lTxNuJXTap4BxTOhgw==",
-      "tarball": "https://registry.npmjs.org/@manifest-network/manifestjs/-/manifestjs-4.0.0.tgz",
+      "version": "5.0.0",
+      "integrity": "sha512-CEFw6I5Bn8Z6yWFw9NnFYI1bqxhyFFLfuB2rZUxZ8Z5V0sE0MSGd20iJ6mX+hX1JELYCUK9xErxoLqScu1d2Jg==",
+      "tarball": "https://registry.npmjs.org/@manifest-network/manifestjs/-/manifestjs-5.0.0.tgz",
       "dependencies": {
         "@cosmjs/amino": "^0.32.4",
         "@cosmology/lcd": "npm:@manifest-network/lcd@^0.14.7",
@@ -74,7 +74,7 @@
         "repository": "manifest-network/manifestjs",
         "workflow": ".github/workflows/release.yaml",
         "ref": "refs/heads/main",
-        "sha": "1c79ad8c9f968aa5cf3c7955e8b5db28a6ab2f0b"
+        "sha": "d879a67c4ea94a281f6e0c661240373be2413676"
       }
     }
   ],
@@ -117,7 +117,7 @@
     "lcd": "c69387ceefcb23165c58c92aee123c97dce3e9e9",
     "ics23": "e464b5c21ae097e06e5505b7a8d3834359199840",
     "stargate": "f700b2f6268b1ee0fb41a133b1719a889f632754",
-    "manifestjs": "1c79ad8c9f968aa5cf3c7955e8b5db28a6ab2f0b"
+    "manifestjs": "d879a67c4ea94a281f6e0c661240373be2413676"
   },
   "remainingRuntimeAdvisories": [
     "https://github.com/advisories/GHSA-848j-6mx2-7j84"
@@ -150,9 +150,9 @@
       },
       {
         "name": "@manifest-network/manifestjs",
-        "run": "https://github.com/manifest-network/manifestjs/actions/runs/35728806801",
-        "workflowResult": "failure",
-        "verification": "Pinned npm 11.19.1 verification succeeded locally after npm processing exceeded the CI availability retry window. The unchanged release verifier checked the public artifact against the successful CI build. No publication retry."
+        "run": "https://github.com/manifest-network/manifestjs/actions/runs/48129976444",
+        "workflowResult": "success",
+        "verification": "ManifestJS 5.0.0, adopted on 2026-12-08 in place of 4.0.0. Pinned npm 11.19.1 cryptographic verification succeeded locally on 2026-12-08 in the repository graph and in both freshly packed SDK/CLI consumer graphs. The consumers, audit and validation fields of this record still describe the 2026-09-22 adoption."
       }
     ],
     "installedGraphsVerified": [

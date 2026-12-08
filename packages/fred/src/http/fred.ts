@@ -15,14 +15,8 @@ import {
   leaseStateFromJSON,
   logger,
 } from '@manifest-network/manifest-mcp-core';
-import {
-  type FredCompatibility,
-  resolveFredCompatibility,
-} from '../compatibility.js';
-import {
-  maintenanceRequestError,
-  resolveMaintenanceCommandKey,
-} from '../maintenance-error.js';
+import { resolveMaintenanceIdempotencyKey } from '../maintenance.js';
+import { maintenanceRequestError } from '../maintenance-error.js';
 import {
   type LeaseStatusReader,
   type PollOptions,
@@ -155,12 +149,8 @@ export async function restartLease(
   fetchFn?: typeof globalThis.fetch,
   allowLoopback = false,
   idempotencyKey?: string,
-  fredCompatibility: FredCompatibility = 'v0.13',
 ): Promise<FredActionResponse> {
-  const commandKey = resolveMaintenanceCommandKey(
-    resolveFredCompatibility(fredCompatibility),
-    idempotencyKey,
-  );
+  const commandKey = resolveMaintenanceIdempotencyKey(idempotencyKey);
   const validated = validateProviderUrl(providerUrl, { allowLoopback });
   const url = `${validated}/v1/leases/${encodeURIComponent(leaseUuid)}/restart`;
   return await fetchJsonChecked(
@@ -169,7 +159,7 @@ export async function restartLease(
       method: 'POST',
       headers: {
         Authorization: `Bearer ${authToken}`,
-        ...(commandKey !== undefined && { 'Idempotency-Key': commandKey }),
+        'Idempotency-Key': commandKey,
       },
     },
     { schema: FredActionResponseSchema, fetchFn },
@@ -181,12 +171,10 @@ export async function restartLease(
 /**
  * Replace a running lease's deployment manifest.
  *
- * Answers 202 `{status:"updating"}` on acceptance. The default Fred v0.13 contract
- * has no command deduplication; reconcile uncertain outcomes before another POST.
- * With explicit `fredCompatibility: 'pr240'`, a key is generated when omitted and
- * retained in failure details. Exact retries require that original key, identical
- * payload, and a fresh auth token; a new key denotes a new command. Legacy mode
- * rejects supplied keys before dispatch.
+ * Answers 202 `{status:"updating"}` on acceptance. Fred v0.14 requires an
+ * `Idempotency-Key` on every update: one is generated when omitted and retained in
+ * failure details. Exact retries require that original key, identical payload, and
+ * a fresh auth token; a new key denotes a new command.
  *
  * `payload` is sent base64-encoded inside JSON because the Go field is a `[]byte`.
  * The `payload_hash` field in Fred's backend contract is fred→backend only — a tenant
@@ -200,12 +188,8 @@ export async function updateLease(
   fetchFn?: typeof globalThis.fetch,
   allowLoopback = false,
   idempotencyKey?: string,
-  fredCompatibility: FredCompatibility = 'v0.13',
 ): Promise<FredActionResponse> {
-  const commandKey = resolveMaintenanceCommandKey(
-    resolveFredCompatibility(fredCompatibility),
-    idempotencyKey,
-  );
+  const commandKey = resolveMaintenanceIdempotencyKey(idempotencyKey);
   const validated = validateProviderUrl(providerUrl, { allowLoopback });
   const url = `${validated}/v1/leases/${encodeURIComponent(leaseUuid)}/update`;
   // The provider expects JSON with a base64-encoded payload (Go []byte field).
@@ -217,7 +201,7 @@ export async function updateLease(
       headers: {
         Authorization: `Bearer ${authToken}`,
         'Content-Type': 'application/json',
-        ...(commandKey !== undefined && { 'Idempotency-Key': commandKey }),
+        'Idempotency-Key': commandKey,
       },
       body: JSON.stringify({ payload: b64 }),
     },

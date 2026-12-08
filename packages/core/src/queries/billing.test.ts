@@ -14,6 +14,21 @@ function mockMethod(qc: unknown, method: string): ReturnType<typeof vi.fn> {
   ).liftedinit.billing.v1[method];
 }
 
+/** One settlement stream, shaped as manifestjs 5 decodes it. */
+const STREAM = {
+  providerUuid: '01912345-6789-7abc-8def-0123456789ab',
+  tenant: 'manifest1abc',
+  denom: 'upwr',
+  state: {
+    rate: '12',
+    lastSettledAt: new Date('2026-12-08T00:00:00.000Z'),
+    leaseCount: 2n,
+    exhaustedAt: undefined,
+    remainder: '0',
+    arrears: '0',
+  },
+};
+
 function makeMockBillingClient(overrides?: {
   creditAccount?: {
     creditAccount?: unknown;
@@ -60,6 +75,14 @@ function makeMockBillingClient(overrides?: {
             .fn()
             .mockResolvedValue({ amounts: [{ denom: 'upwr', amount: '7' }] }),
           leaseByCustomDomain: vi.fn().mockResolvedValue(leaseByCustomDomain),
+          streamsByProvider: vi.fn().mockResolvedValue({
+            streams: [STREAM],
+            pagination: { nextKey: new Uint8Array() },
+          }),
+          streamsByTenant: vi.fn().mockResolvedValue({
+            streams: [STREAM],
+            pagination: { nextKey: new Uint8Array() },
+          }),
         },
       },
     },
@@ -234,6 +257,88 @@ describe('routeBillingQuery', () => {
       await expect(
         routeBillingQuery(qc, 'provider-withdrawable', []),
       ).rejects.toThrow();
+    });
+  });
+
+  // manifest-ledger v2.5.0: one stream per (provider, tenant, denom).
+  describe.each([
+    {
+      subcommand: 'streams-by-provider',
+      method: 'streamsByProvider',
+      field: 'providerUuid',
+      id: '01912345-6789-7abc-8def-0123456789ab',
+    },
+    {
+      subcommand: 'streams-by-tenant',
+      method: 'streamsByTenant',
+      field: 'tenant',
+      id: 'manifest1abc',
+    },
+  ])('$subcommand', ({ subcommand, method, field, id }) => {
+    it('surfaces the streams; omits nextKey on the last page', async () => {
+      const qc = makeMockBillingClient();
+      const result = await routeBillingQuery(qc, subcommand, [id]);
+      expect(result).toStrictEqual({ streams: [STREAM] });
+      const req = mockMethod(qc, method).mock.calls[0][0];
+      expect(req[field]).toBe(id);
+      expect(req.pagination?.limit).toBe(100n);
+    });
+
+    it('surfaces nextKey as base64 when more pages remain', async () => {
+      const cursor = new Uint8Array([1, 2, 3, 4]);
+      const qc = makeMockBillingClient();
+      mockMethod(qc, method).mockResolvedValue({
+        streams: [STREAM],
+        pagination: { nextKey: cursor },
+      });
+      await expect(
+        routeBillingQuery(qc, subcommand, [id]),
+      ).resolves.toStrictEqual({
+        streams: [STREAM],
+        nextKey: toBase64(cursor),
+      });
+    });
+
+    it('forwards --limit and --key as the request pagination', async () => {
+      const cursor = new Uint8Array([9, 8, 7]);
+      const qc = makeMockBillingClient();
+      await routeBillingQuery(qc, subcommand, [
+        '--limit',
+        '5',
+        '--key',
+        toBase64(cursor),
+        id,
+      ]);
+      const fn = mockMethod(qc, method);
+      expect(fn).toHaveBeenCalledOnce();
+      const req = fn.mock.calls[0][0];
+      expect(req[field]).toBe(id);
+      expect(req.pagination?.limit).toBe(5n);
+      expect(req.pagination?.key).toEqual(cursor);
+    });
+
+    it('rejects a non-base64 --key with QUERY_FAILED before querying', async () => {
+      const qc = makeMockBillingClient();
+      await expect(
+        routeBillingQuery(qc, subcommand, ['--key', 'not!base64!', id]),
+      ).rejects.toMatchObject({ code: ManifestMCPErrorCode.QUERY_FAILED });
+      expect(mockMethod(qc, method)).not.toHaveBeenCalled();
+    });
+
+    it('throws when the identifier is missing', async () => {
+      const qc = makeMockBillingClient();
+      await expect(routeBillingQuery(qc, subcommand, [])).rejects.toMatchObject(
+        { code: ManifestMCPErrorCode.QUERY_FAILED },
+      );
+      expect(mockMethod(qc, method)).not.toHaveBeenCalled();
+    });
+
+    // A chain before v2.5.0 has no such method; the failure passes through.
+    it('leaves a chain failure unchanged', async () => {
+      const qc = makeMockBillingClient();
+      const boom = new Error('unknown query path: unknown request');
+      mockMethod(qc, method).mockRejectedValue(boom);
+      await expect(routeBillingQuery(qc, subcommand, [id])).rejects.toBe(boom);
     });
   });
 

@@ -4,17 +4,22 @@
 against Fred revision `4f00091cd7ace41c92bb2d1ebcd2c1a68fb7d234` from
 [PR #240](https://github.com/manifest-network/fred/pull/240). The submodule and
 generated manifest artifacts now use Fred `main` at
-`4c689e9b80e5fd0088b3215fff1b399749bd6106` (PR #382), 65 commits after the
+`d9614e3c56c57fb7f637ec1f7823d424899f98b3` (PR #387), 70 commits after the
 `v0.14.3` tag `d121e26`; no Fred release carries them yet. It adds
 [PR #242](https://github.com/manifest-network/fred/pull/242), which fixes
 [ENG-1055](https://linear.app/liftedinit/issue/ENG-1055),
 [PR #243](https://github.com/manifest-network/fred/pull/243), the operator
 controls of [PR #244](https://github.com/manifest-network/fred/pull/244) and
 [PR #245](https://github.com/manifest-network/fred/pull/245), PRs #247
-through #382, and the release cuts (#258, #286, #304, #308) to PR #240's merge.
-Runtime clients continue defaulting to released Fred v0.13; PR240 behavior
-requires explicit opt-in. Fred v0.14 is the first release with the PR240
-contract. The final `v0.14.0` tag is the `v0.14.0-rc.1` commit `5f3341e`.
+through #387, and the release cuts (#258, #286, #304, #308) to PR #240's merge.
+Fred v0.14 is the first release with the PR240 contract. The final `v0.14.0`
+tag is the `v0.14.0-rc.1` commit `5f3341e`.
+
+Runtime clients speak only that contract. They first defaulted to Fred v0.13
+and required an explicit `fredCompatibility: 'pr240'` opt-in for each upgraded
+provider. Once every production provider ran Fred v0.14.3, v0.13 support and
+the selector were removed; see [Client changes](#client-changes). References
+below to a v0.13 provider describe Fred, not a mode of this repository.
 
 PR #243 adds tenant `410` answers with a `reason`: `backend_storage_lost` for a
 lease whose backend an operator retired as lost, and `maintenance_expired` for a
@@ -34,17 +39,14 @@ a definitive answer instead of the raw body. Fred gives these answers only
 until the lease has ended and a later sweep prunes its placement record; it
 then answers like any other ended lease.
 
-PR #243 also lets an operator keep pre-PR240 clients working: a tenant address
+PR #243 also let an operator keep pre-PR240 clients working: a tenant address
 listed in `maintenance_legacy_idempotency_tenants` may omit `Idempotency-Key`,
 and Fred keys each such request by its single-use signed token, so every retry
 is a new command, as in v0.13. Any other keyless restart or update receives
 `400` (`Idempotency-Key header must occur exactly once`) before Fred records it.
-In v0.13 mode mono reports that refusal as a command that did not run, with the
-fix. The list holds exact addresses, so it suits a fixed agent wallet; an
-application whose users sign with their own wallets, such as a browser front
-end, should instead map each upgraded provider URL to `pr240` as it upgrades.
-The list exists only in Fred v0.14: PR #312 removed it, so mono names `pr240`
-as the fix and the list as a v0.14-only alternative.
+The list exists only in Fred v0.14: PR #312 removed it. Mono sends the key on
+every restart and update, so it does not depend on the list and does not reach
+that refusal.
 
 PR #242 pins each admitted image to its lease and manifest. Resubmitting an
 unchanged manifest, including an exact retry, reuses the pinned image even if
@@ -57,61 +59,58 @@ and supported layer contents; a refusal surfaces as `ImagePullFailed`, which a
 
 ## Client changes
 
-- SDK clients accept `fredCompatibility: 'v0.13' | 'pr240'` or a map keyed by
-  provider API URL. Unlisted providers use v0.13. Use `pr240` for providers
-  running Fred v0.14, the first release with PR #240's contract, and `v0.13` for
-  Fred v0.13.x. Deploy and maintenance calls
-  can override the configured mode. Raw restart/update helpers take the mode
-  after the optional key argument and also default to v0.13.
-- Legacy restart/update omit the command header and returned key, so the v0.13
-  browser CORS contract remains usable. Supplied keys are rejected locally.
-  Legacy failures preserve recovery context and prevent automatic replay;
-  reconcile lease status and releases before deliberately submitting again.
-- PR240 restart/update send a canonical UUIDv4 command key. SDK lifecycle options
-  use `idempotencyKey`; MCP input and result/error context use `idempotency_key`.
-- In PR240, a lost response or 503 can leave an admitted command pending. Exact retries
+- There is one provider contract and no selector. The `fredCompatibility`
+  option on clients, contexts, deploy and maintenance calls, orchestrated
+  deployment and the MCP servers, the `FredCompatibility` and
+  `FredCompatibilityConfig` types, and the trailing mode argument of the raw
+  restart/update helpers were removed with Fred v0.13 support.
+- Restart/update always send a canonical UUIDv4 command key, generated when the
+  caller supplies none, and always return it. SDK lifecycle options use
+  `idempotencyKey`; MCP input and result/error context use `idempotency_key`.
+  A cross-origin browser request needs the provider's CORS policy to allow the
+  `Idempotency-Key` header, which Fred v0.14 does.
+- A lost response or 503 can leave an admitted command pending. Exact retries
   retain the key and final manifest bytes and use fresh authentication. Raw and
   high-level errors prevent generic automatic retries from creating new work.
 - Readiness errors preserve their public subclasses, reason, timing, and failure
   guidance while identifying the accepted command. Native call deadlines remain
   timeouts. MCP error budgeting preserves the lease and command identity.
-- Manifest validation applies the selected provider policy before mutation.
-  The default preserves v0.13 admission; PR240 adds reserved Compose labels,
-  Unicode case folding, and stricter user syntax. The vendored schema remains a
-  PR240 drift/test artifact. Image-baked reserved labels also cause PR240
-  admission refusal; rebuilding the image is required in that case. Since
+- Manifest validation applies Fred v0.14's admission rules before mutation:
+  reserved Compose labels, Unicode case folding, stricter user syntax and the
+  health-check timing floor. The vendored schema remains a drift/test artifact.
+  Image-baked reserved labels also cause admission refusal; rebuilding the
+  image is required in that case. Since
   PR #242, the three exact Compose build stamps (`com.docker.compose.project`,
   `.service`, and `.version`) are the exception: Fred discards their image
   values, so Compose-built images carrying only those need no rebuild. Manifest
   labels with the `com.docker.compose.` prefix remain reserved.
-- Previews identify their applied policy in `validation.fred_compatibility`.
-  Standalone MCP preview with a provider map uses v0.13 until a provider is
-  selected. Orchestrated previews use the selected provider's actual policy,
-  including after edits, and show validation in the confirmation plan.
+- Previews report `validation.valid` and `validation.errors`; the
+  `validation.fred_compatibility` field was removed. Orchestrated previews are
+  validated the same way, including after edits, and show validation in the
+  confirmation plan.
 - Restore continues preserving both lease IDs after every uncertain POST result.
   A missing retention deadline is valid when age-based expiry is disabled.
 
 See the [SDK command-key contract](library-usage.md#restarting-and-updating-with-a-command-key).
-Legacy label and user-syntax admission deliberately matches v0.13; applying the
-PR240 restrictions in both modes would reject previously accepted inputs. The
-provider remains responsible for enforcing its admission rules.
+The provider remains responsible for enforcing its admission rules.
 
-MCP operators set `MANIFEST_FRED_COMPATIBILITY` to `v0.13`, `pr240`, or a JSON
-provider URL map; the `FredMCPServer` constructor's `fredCompatibility` option
-takes precedence. No provider version is inferred from a failed mutation.
-Deduplication requires the upgraded provider: configuring an older Fred as PR240
-cannot add that guarantee and can break browser CORS. Keep the restore safety fix
-in any client release adopted for
+MCP operators leave `MANIFEST_FRED_COMPATIBILITY` unset. The fred and agent
+servers check it once at startup: `pr240`, or a JSON provider URL map whose
+values are all `pr240`, is accepted and ignored, and any other value, including
+`v0.13`, fails with `INVALID_CONFIG`. A provider that was configured for the
+removed protocol is therefore reported instead of silently addressed with the
+other one. Keep the restore safety fix in any client release adopted for
 the rollout; [ENG-980](https://linear.app/liftedinit/issue/ENG-980) tracks its
 publication and consumer adoption.
 
 ## Devnet and verification
 
-The local devnet independently defaults to `FRED_COMPATIBILITY=pr240`; this does
-not change the SDK/MCP default. Its v0.13 mode uses a separate legacy backend
-topology. Never start either mode against the other version's persisted authority.
+The local devnet no longer has a Fred v0.13 mode. `E2E_STACK` selects one of two
+stacks, both on the Fred v0.14 contract: `production` (Fred v0.14.3 with
+manifest-ledger v2.4.0) and `next` (the submodule pins). Never start one stack
+against the other's persisted authority.
 
-The PR240 devnet builds Go 1.26.11 and includes `placement-preflight`. CI installs a
+The devnet builds Go 1.26.11 and includes `placement-preflight`. CI installs a
 pinned compatible Docker daemon before checking the required server API floor.
 The devnet launcher seals a fresh backend storage identity and runs the backend
 natively on the Docker host under systemd. Stateful backend containers are
@@ -151,7 +150,7 @@ per-backend key rules do not apply to it.
 
 PRs #247 through #257 change four things a client sees. PR #254 bounds
 `health_check` timings at admission: a negative value, or one between 0 and
-Docker's 1ms minimum, is refused, and mono's `pr240` preflight now refuses the
+Docker's 1ms minimum, is refused, and mono's preflight refuses the
 same. PR #252 closes an ACTIVE lease for repeated failure only when the backend
 reports an exhausted consecutive-failure budget. `/status` and `/provision`
 carry it as `terminal_budget`, which mono surfaces, and on such a provider
@@ -161,7 +160,7 @@ text keep both readings. PR #255 fails a startup crash definitely instead of lea
 the lease provisioning, with the new reasons `HealthCheckFailed` and
 `ContainerStartFailed`. PR #250 adds `VolumeDeletePending` and
 `VolumeDeletionInProgress` for held volume deletions. Mono has curated guidance
-for all four reasons. Only Fred v0.14 sends the last two; see the `4c689e9` pin
+for all four reasons. Only Fred v0.14 sends the last two; see the `d9614e3` pin
 below. PR #251 runs tenant containers under a restricted seccomp
 profile, PR #257 fixes restart and update of leases adopted from v0.13, and PR
 #256 documents the existing token scope; none needs a client change.
@@ -238,7 +237,7 @@ sweep is still collecting backend inventory answers `503` with
 the generic `503`. Fred refuses it before recording anything. A restart or
 update reports the reason as `details.provider_reason` and keeps the uncertain
 outcome of any `503`; a restore keeps the restore POST's in-doubt handling.
-The PR240 devnet maintenance harness joins it with the same key, as it does the
+The devnet maintenance harness joins it with the same key, as it does the
 generic `503`. The other PRs are provider-side: panic boundaries around maintenance recovery and chain
 inventory reads (#287), frozen v0.13 retention sizing (#288), a non-zero
 providerd exit when a component fails (#289), closes that outlive their request
@@ -257,7 +256,7 @@ adds `MaxDependencyLevels`, defined as `dependsOnMaxDepth + 1` to size
 docker-backend's close budget. The schema sync acknowledges it as a derived
 constant instead of recording a new limit, and fails if the definition changes.
 
-The `4c689e9` pin carries v0.14.3 (PR #307) and PRs #309 through #382, which no
+The `d9614e3` pin carries v0.14.3 (PR #307) and PRs #309 through #387, which no
 Fred release carries yet. v0.14.3 is one provider-side security fix (ENG-2181):
 a link inside one tenant's volume can no longer block other leases' launches.
 Most of the later PRs remove what only a v0.13 upgrade needed, or move tests.
@@ -281,10 +280,10 @@ Four changes reach a tenant:
   `maintenance_legacy_idempotency_tenants` list is gone, and a provider config
   that still sets it does not load. Every restart and update must carry one
   canonical UUIDv4 `Idempotency-Key`, for every tenant. The wire answer to a
-  keyless command is the `400` Fred v0.14 already gave an unlisted tenant, so
-  mono's detection is unchanged; its `next_step` now leads with `pr240` and
-  names the list as a v0.14-only alternative. In v0.13 mode, restart and
-  update cannot succeed against such a provider. The default stays `v0.13`.
+  keyless command is the `400` Fred v0.14 already gave an unlisted tenant.
+  Mono's v0.13 mode omitted the key, so its restart and update could not
+  succeed against such a provider; that mode has been removed and mono now
+  sends the key on every command.
 - **Volume deletion by rename (PRs #352 through #356).** docker-backend commits
   a deletion by renaming the volume to a tombstone, so a close no longer waits
   for the volume's bytes and a provision of the same lease is no longer
@@ -296,6 +295,17 @@ Four changes reach a tenant:
   failed just before the backend stopped used to read `provisioning` again
   until `provision_timeout`. It now settles as `failed` with the same reason at
   startup. Mono's readiness polling already handles both.
+
+PRs #383 through #387 ready providerd for a chain that settles billing per
+stream (manifest-ledger v2.5.0, which the devnet chain now runs). They change no
+tenant API, schema or configuration: a lease the chain does not know is reported
+as `chain_unknown` again (#383), a backend's `close_deferred` answer counts as
+pending (#384), 30,000 gas is reserved for each stream payout a gas simulation
+may have missed (#385), and `lease_auto_closed` and `lease_expired` are received
+as the block events the chain emits (#386), so a workload is removed when its
+lease is closed for exhausted credit or expires, not at the next reconciliation.
+Fred v0.13.0 subscribes to those two as transaction events and relies on
+reconciliation for them.
 
 The rest is provider-side: no capacity kept for a refused provision (#381), a
 live lease sized only from its frozen profiles (#382), XFS project IDs with a
@@ -329,21 +339,21 @@ npm run depcruise
 
 Live acceptance additionally requires a dedicated `/mnt/fred-xfs` mount with
 project quota accounting/enforcement. It must exercise initial bootstrap,
-deployment, restart/update, retained restore, and startup with the existing state
-after service recreation against both pinned revisions. Exact-key replay and
-placement-authority checks apply to PR240. PR CI runs the single SDK acceptance
-flow plus lifecycle and restore tests in a two-version matrix; the nightly job
-runs the full E2E suite against both. Live OPTIONS checks verify that the selected
+deployment, restart/update, retained restore, exact-key replay, placement
+authority, and startup with the existing state after service recreation against
+both devnet stacks. PR CI runs the single SDK acceptance flow plus lifecycle and
+restore tests in a two-stack matrix (`production` and `next`); the nightly job
+runs the full E2E suite against both. Live OPTIONS checks verify that the
 maintenance headers fit each provider's CORS policy; these are not a browser run.
 
 `e2e/fred-wire-golden.json` preserves its original baseline provenance alongside
 the latest live status/release observation. That observation records its Fred
 revision and run; it still comes from the green full E2E run at the Fred `v0.14.2`
-tag `3172ee2`, because no live run at the `4c689e9` pin has been recorded yet. Its key sets match the `ea12d3b`, `aa138cf` (v0.14.1), `5f3341e`, `4e99b8f`,
+tag `3172ee2`, because no live run at the `d9614e3` pin has been recorded yet. Its key sets match the `ea12d3b`, `aa138cf` (v0.14.1), `5f3341e`, `4e99b8f`,
 `9388c86` and `9c063b4` observations. Those status and
 diagnostics key sets add only `terminal_budget` to the earlier `315ed5a`,
 `8a26371` and `4f00091` observations. The golden lists that key as conditional,
-because the v0.13 leg never sends it. Replace the
+because the v0.13 leg of those runs, since removed, never sent it. Replace the
 observation only from a green live run at a newer pin. The diagnostics
 projection records `lease_state` as a required field derived by mono. Conditional
 fields not seen in a healthy run retain their baseline provenance; do not invent

@@ -9,38 +9,25 @@
 
 set -e
 
-# Keep chain registration shared; only provider/backend configuration differs.
-case "${FRED_COMPATIBILITY:-pr240}" in
-    pr240)
-        # 4: Fred PR #242 image admission. Its first image pin is a journal
-        # downgrade boundary, and bootstrap-3 configs lack the limits below.
-        BOOTSTRAP_VERSION=4
-        BACKEND_URL=https://docker-backend:9001
-        BACKEND_CA='    tls_ca_file: "/shared/tls/cert.pem"'
-        BACKEND_TLS='tls_cert_file: "/shared/tls/cert.pem"
+# Provider and backend configuration, the same for both stacks (Fred v0.14.3
+# and Fred main).
+# 4: Fred PR #242 image admission. Its first image pin is a journal downgrade
+# boundary, and bootstrap-3 configs lack the limits below.
+BOOTSTRAP_VERSION=4
+BACKEND_URL=https://docker-backend:9001
+BACKEND_CA='    tls_ca_file: "/shared/tls/cert.pem"'
+BACKEND_TLS='tls_cert_file: "/shared/tls/cert.pem"
 tls_key_file: "/shared/tls/key.pem"'
-        VOLUME_MOUNT='volume_mount_path: "/mnt/fred-xfs"'
-        # MiB. Zero selects Fred's 10 GiB budget and 2 GiB floor; the floor also
-        # applies to the 2 GiB XFS root, which can never have 2 GiB free.
-        IMAGE_ADMISSION='# Image admission: a free-space floor on Docker image storage, the journal
+VOLUME_MOUNT='volume_mount_path: "/mnt/fred-xfs"'
+# MiB. Zero selects Fred's 10 GiB budget and 2 GiB floor; the floor also applies
+# to the 2 GiB XFS root, which can never have 2 GiB free.
+IMAGE_ADMISSION='# Image admission: a free-space floor on Docker image storage, the journal
 # directory, its .image-staging directory and volume_data_path. Staging also
 # needs image_max_size_mb per concurrent pull. native-backend-config.mjs adds
 # the host-specific image_data_path for the containerd image store.
 image_max_size_mb: 1024
 image_disk_min_free_mb: 256'
-        CALLBACK_URL=https://127.0.0.1:8080
-        ;;
-    v0.13)
-        BOOTSTRAP_VERSION=v013-1
-        BACKEND_URL=http://docker-backend:9001
-        BACKEND_CA=
-        BACKEND_TLS=
-        VOLUME_MOUNT=
-        IMAGE_ADMISSION=
-        CALLBACK_URL=https://providerd:8080
-        ;;
-    *) echo 'ERROR: unsupported FRED_COMPATIBILITY' >&2; exit 1 ;;
-esac
+CALLBACK_URL=https://127.0.0.1:8080
 
 echo "=== Waiting for chain to be healthy ==="
 

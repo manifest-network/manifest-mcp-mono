@@ -18,13 +18,7 @@ export {
   type FredClient,
   fredActions,
 } from './client.js';
-export {
-  type FredCompatibility,
-  type FredCompatibilityConfig,
-  normalizeFredCompatibility,
-  resolveFredCompatibility,
-  resolveFredCompatibilityConfig,
-} from './compatibility.js';
+export { assertFredCompatibilityEnvUnused } from './compatibility.js';
 export type { FredAuthCtx, FredReadCtx } from './ctx.js';
 export {
   FRED_REASON_GUIDANCE,

@@ -2,6 +2,7 @@ import { LeaseState } from '@manifest-network/manifest-mcp-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PWR_DENOM } from './helpers/devnet-constants.js';
 import { MCPTestClient, parseToolErrorCode } from './helpers/mcp-client.js';
+import { settlement } from './helpers/stack.js';
 
 /**
  * End-to-end coverage for every billing/sku tx subcommand routed through
@@ -22,7 +23,13 @@ import { MCPTestClient, parseToolErrorCode } from './helpers/mcp-client.js';
  *   1. SKU side: create-provider, update-provider, create-sku, update-sku
  *   2. Tenant funds a credit account (so leases have something to drain)
  *   3. Billing flow A — full lifecycle: create-lease → acknowledge-lease
- *      → withdraw → close-lease
+ *      → withdraw → close-lease. The flow follows the chain's settlement
+ *      model (helpers/stack.ts). Per stream (manifest-ledger v2.5.0, one
+ *      stream per provider, tenant and denom): it reads the lease's stream,
+ *      pins the answer the chain gives the retired per-lease withdrawable
+ *      query over RPC and REST, and withdraws by provider. Per lease
+ *      (v2.4.0, what the networks run): it reads the lease's withdrawable
+ *      amount over RPC and REST and withdraws by lease UUID.
  *   4. Billing flow B — rejection: create-lease → reject-lease
  *   5. Billing flow C — cancellation: create-lease → cancel-lease
  *   6. SKU cleanup: deactivate-sku, deactivate-provider
@@ -47,8 +54,30 @@ import { MCPTestClient, parseToolErrorCode } from './helpers/mcp-client.js';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+const perStream = settlement === 'stream';
+
+/** LCD of the devnet chain, for the REST legs of the per-stream checks. */
+const REST_URL = 'http://localhost:1317';
+
+/** One stream as `cosmos_query billing streams-by-*` returns it. */
+interface StreamJson {
+  providerUuid: string;
+  tenant: string;
+  denom: string;
+  state: {
+    rate: string;
+    lastSettledAt: string;
+    leaseCount: string;
+    remainder: string;
+    arrears: string;
+  };
+}
+
 describe('Billing/SKU lifecycle', () => {
   const client = new MCPTestClient();
+  // Query-only (REST/LCD) twin of `client`: the same reads through the LCD
+  // adapter.
+  const restClient = new MCPTestClient();
 
   // Unique SKU name per run — matches the convention used in chain-tools
   // (`e2e${Date.now()}` subdenoms) and chain-routing (`routing${Date.now()}`).
@@ -71,11 +100,17 @@ describe('Billing/SKU lifecycle', () => {
 
   beforeAll(async () => {
     await client.connect({ serverEntry: 'packages/node/dist/chain.js' });
+    await restClient.connect({
+      serverEntry: 'packages/node/dist/chain.js',
+      restUrl: REST_URL,
+      disableRpc: true,
+    });
     const acct = await client.callTool<{ address: string }>('get_account_info');
     testAddress = acct.address;
   });
 
   afterAll(async () => {
+    await restClient.close();
     await client.close();
   });
 
@@ -235,20 +270,97 @@ describe('Billing/SKU lifecycle', () => {
     });
     expect(result.result.lease.uuid).toBe(activeLeaseUuid);
     expect(result.result.lease.tenant).toBe(testAddress);
+    if (perStream) {
+      // The chain no longer sets Lease.last_settled_at. manifestjs 4 decoded
+      // the missing field over RPC as the current time; manifestjs 5 leaves it
+      // out.
+      expect(result.result.lease).not.toHaveProperty('lastSettledAt');
+    } else {
+      // A per-lease chain sets it from the block that created the lease.
+      const { lastSettledAt } = result.result.lease as {
+        lastSettledAt?: string;
+      };
+      expect(Number.isNaN(Date.parse(lastSettledAt ?? ''))).toBe(false);
+    }
   });
 
-  it('query: billing withdrawable-amount for the active lease', async () => {
-    // Empty amount list is fine for a freshly-created lease — we only
-    // need the routing path to succeed.
-    const result = await client.callTool<{
-      result: { amounts: Array<{ denom: string; amount: string }> };
-    }>('cosmos_query', {
-      module: 'billing',
-      subcommand: 'withdrawable-amount',
-      args: [activeLeaseUuid],
-    });
-    expect(Array.isArray(result.result.amounts)).toBe(true);
-  });
+  const transports = [
+    { transport: 'RPC', pick: () => client },
+    { transport: 'REST', pick: () => restClient },
+  ];
+
+  it.runIf(!perStream).each(transports)(
+    'query: billing withdrawable-amount for the active lease over $transport',
+    async ({ pick }) => {
+      // Empty amount list is fine for a freshly-created lease — we only
+      // need the routing path to succeed.
+      const result = await pick().callTool<{
+        result: { amounts: Array<{ denom: string; amount: string }> };
+      }>('cosmos_query', {
+        module: 'billing',
+        subcommand: 'withdrawable-amount',
+        args: [activeLeaseUuid],
+      });
+      expect(Array.isArray(result.result.amounts)).toBe(true);
+    },
+  );
+
+  // A chain before manifest-ledger v2.5.0 has no stream query. Its failure
+  // passes through: nothing replaces the query there.
+  it.runIf(!perStream)(
+    'query: billing streams-by-provider fails on a chain without streams',
+    async () => {
+      const err = await client.callToolExpectError('cosmos_query', {
+        module: 'billing',
+        subcommand: 'streams-by-provider',
+        args: [providerUuid],
+      });
+      console.error(
+        `[e2e] streams-by-provider on a per-lease chain: ${err.code} ${err.message}`,
+      );
+      expect(err.code).toBe('QUERY_FAILED');
+    },
+  );
+
+  // The chain answers the retired per-lease query with gRPC Unimplemented. It
+  // reaches a client in a different form on each transport; both must come out
+  // as UNSUPPORTED_QUERY naming the replacement.
+  it.runIf(perStream).each(transports)(
+    'query: billing withdrawable-amount reports UNSUPPORTED_QUERY over $transport',
+    async ({ pick }) => {
+      const err = await pick().callToolExpectError('cosmos_query', {
+        module: 'billing',
+        subcommand: 'withdrawable-amount',
+        args: [activeLeaseUuid],
+      });
+      expect(err.code).toBe('UNSUPPORTED_QUERY');
+      expect(err.message).toMatch(/provider-withdrawable/);
+      expect(err.details).toMatchObject({
+        replacement: 'provider-withdrawable',
+      });
+    },
+  );
+
+  // The raw LCD answer the classifier reads. The devnet node serves REST
+  // through its gRPC server, so the status arrives as itself: 501 with gRPC
+  // code 12. A node with gRPC disabled serves REST through ABCI and answers 500
+  // with code 2 and the status text in the message; the devnet cannot produce
+  // that form, which unit tests cover.
+  it.runIf(perStream)(
+    'wire: the LCD answers the per-lease withdrawable route with Unimplemented',
+    async () => {
+      const response = await fetch(
+        `${REST_URL}/liftedinit/billing/v1/lease/${activeLeaseUuid}/withdrawable`,
+      );
+      const body = (await response.json()) as {
+        code?: number;
+        message?: string;
+      };
+      expect(response.status).toBe(501);
+      expect(body.code).toBe(12);
+      expect(body.message).toMatch(/settlement is per stream/);
+    },
+  );
 
   it('tx: billing acknowledge-lease (flow A) — provider self-acknowledges (probe)', async ({
     skip,
@@ -277,19 +389,84 @@ describe('Billing/SKU lifecycle', () => {
     }
   });
 
+  // An acknowledged lease joins the stream of its (provider, tenant, denom).
+  it.runIf(perStream).for(transports)(
+    'query: billing streams-by-provider and streams-by-tenant list the lease stream over $transport',
+    async ({ pick }, { skip }) => {
+      if (!selfAckOk) {
+        skip('provider self-acknowledgement was rejected by the chain');
+      }
+      const byProvider = await pick().callTool<{
+        result: { streams: StreamJson[]; nextKey?: string };
+      }>('cosmos_query', {
+        module: 'billing',
+        subcommand: 'streams-by-provider',
+        args: [providerUuid],
+      });
+      // The test wallet's provider has this one tenant and one denom.
+      expect(byProvider.result.streams).toHaveLength(1);
+      expect(byProvider.result).not.toHaveProperty('nextKey');
+      const [stream] = byProvider.result.streams;
+      expect(stream).toMatchObject({
+        providerUuid,
+        tenant: testAddress,
+        denom: PWR_DENOM,
+        // 7200 upwr per hour, quantity 1.
+        state: { rate: '2', leaseCount: '1' },
+      });
+      expect(Number.isNaN(Date.parse(stream.state.lastSettledAt))).toBe(false);
+
+      // The tenant also pays other providers' streams in other test files.
+      const byTenant = await pick().callTool<{
+        result: { streams: StreamJson[] };
+      }>('cosmos_query', {
+        module: 'billing',
+        subcommand: 'streams-by-tenant',
+        args: [testAddress, '--limit', '1000'],
+      });
+      expect(
+        byTenant.result.streams.find(
+          (s) => s.providerUuid === providerUuid && s.denom === PWR_DENOM,
+        ),
+      ).toEqual(stream);
+    },
+  );
+
+  it.runIf(perStream)(
+    'tx: billing withdraw by lease UUID is rejected (deprecated mode)',
+    async ({ skip }) => {
+      if (!selfAckOk) {
+        skip('provider self-acknowledgement was rejected by the chain');
+      }
+      const err = await client.callToolExpectError('cosmos_tx', {
+        module: 'billing',
+        subcommand: 'withdraw',
+        args: [activeLeaseUuid],
+        wait_for_confirmation: true,
+      });
+      // Refused by the gas simulation, so nothing is broadcast.
+      expect(err.code).toBe('TX_FAILED');
+      expect(err.message).toMatch(/lease_uuids is no longer supported/);
+    },
+  );
+
   it('tx: billing withdraw (flow A) — provider claims accrued earnings', async ({
     skip,
   }) => {
     if (!selfAckOk) {
       skip('provider self-acknowledgement was rejected by the chain');
     }
-    // Wait a couple of seconds to accrue earnings (1 upwr/sec at this rate).
+    // Wait a couple of seconds to accrue earnings (2 upwr/sec at this rate).
     await sleep(2_000);
 
+    // Per stream the provider is the only selector; a per-lease chain still
+    // takes the lease UUID, the deprecated mode the networks use today. The
+    // close-lease test below must follow at once: it measures a close whose
+    // simulation runs in the block of this settlement.
     const result = await client.callTool<{ code: number }>('cosmos_tx', {
       module: 'billing',
       subcommand: 'withdraw',
-      args: [activeLeaseUuid],
+      args: perStream ? ['--provider', providerUuid] : [activeLeaseUuid],
       wait_for_confirmation: true,
     });
     expect(result.code).toBe(0);
@@ -301,13 +478,28 @@ describe('Billing/SKU lifecycle', () => {
     if (!selfAckOk) {
       skip('provider self-acknowledgement was rejected by the chain');
     }
-    const result = await client.callTool<{ code: number }>('cosmos_tx', {
+    // On a per-stream chain a close settles the lease's stream and pays the
+    // provider. The gas simulation runs at the time of the last committed
+    // block, so it can miss that payout (about 28,400 gas); the default 1.5
+    // multiplier has to cover it, because a tenant close is not retried on
+    // out-of-gas. First measured on manifest-ledger v2.5.0: 162,634 used of
+    // 214,037 declared (76%). A per-lease chain keeps the same bound.
+    const result = await client.callTool<{
+      code: number;
+      gasUsed?: string;
+      gasWanted?: string;
+    }>('cosmos_tx', {
       module: 'billing',
       subcommand: 'close-lease',
       args: [activeLeaseUuid],
       wait_for_confirmation: true,
     });
+    console.error(
+      `[e2e] tenant close-lease gas: used ${result.gasUsed} of ${result.gasWanted}`,
+    );
     expect(result.code).toBe(0);
+    // Fails before the margin is gone, not when a close runs out of gas.
+    expect(Number(result.gasUsed) / Number(result.gasWanted)).toBeLessThan(0.9);
   });
 
   // ==========================================================================

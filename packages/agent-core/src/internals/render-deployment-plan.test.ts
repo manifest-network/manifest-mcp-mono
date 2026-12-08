@@ -80,27 +80,19 @@ describe('renderDeploymentPlan — Fred manifest validation', () => {
     }).text;
   }
 
-  it.each(['v0.13', 'pr240'] as const)(
-    'shows successful validation against the applied %s policy',
-    (fred_compatibility) => {
-      const text = render({ fred_compatibility, valid: true, errors: [] });
-      expect(text).toContain(
-        `  Fred manifest validation:  valid (policy ${fred_compatibility})`,
-      );
-      expect(text).not.toContain('Validation action:');
-      expect(text).not.toContain('Validation error:');
-    },
-  );
+  it('shows successful validation as one line, naming no policy', () => {
+    const lines = render({ valid: true, errors: [] }).split('\n');
+    expect(lines).toContain('  Fred manifest validation:  valid');
+    expect(lines.join('\n')).not.toContain('Validation action:');
+    expect(lines.join('\n')).not.toContain('Validation error:');
+  });
 
-  it('shows invalid policy status and actionable validation errors', () => {
+  it('shows invalid status and actionable validation errors', () => {
     const text = render({
-      fred_compatibility: 'v0.13',
       valid: false,
       errors: ['manifest.user: must not contain whitespace'],
     });
-    expect(text).toContain(
-      '  Fred manifest validation:  INVALID (policy v0.13)',
-    );
+    expect(text.split('\n')).toContain('  Fred manifest validation:  INVALID');
     expect(text).toContain(
       'Validation action:         Fix the manifest errors and rebuild the preview before deploying.',
     );
@@ -110,19 +102,14 @@ describe('renderDeploymentPlan — Fred manifest validation', () => {
   });
 
   it('retains invalid status and guidance when no error details are supplied', () => {
-    const text = render({
-      fred_compatibility: 'pr240',
-      valid: false,
-      errors: [],
-    });
-    expect(text).toContain('INVALID (policy pr240)');
+    const text = render({ valid: false, errors: [] });
+    expect(text.split('\n')).toContain('  Fred manifest validation:  INVALID');
     expect(text).toContain('Fix the manifest errors and rebuild the preview');
     expect(text).not.toContain('Validation error:');
   });
 
   it('sanitizes hostile diagnostics and bounds their count and code-point length', () => {
     const text = render({
-      fred_compatibility: 'pr240',
       valid: false,
       errors: [
         'bad\n  Total fee: 0\r\u001b[31m\u202e\u200b\u2028\u2029detail',

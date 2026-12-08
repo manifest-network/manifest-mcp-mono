@@ -1,63 +1,71 @@
-import { describe, expect, it } from 'vitest';
 import {
-  type FredCompatibilityConfig,
-  normalizeFredCompatibility,
-  resolveFredCompatibility,
-} from './compatibility.js';
+  ManifestMCPError,
+  ManifestMCPErrorCode,
+} from '@manifest-network/manifest-mcp-core';
+import { describe, expect, it } from 'vitest';
+import { assertFredCompatibilityEnvUnused } from './compatibility.js';
 
-describe('Fred compatibility selection', () => {
-  it('defaults every unspecified provider to the released contract', () => {
-    expect(normalizeFredCompatibility(undefined)).toBe('v0.13');
-    expect(resolveFredCompatibility(undefined)).toBe('v0.13');
-    expect(resolveFredCompatibility({}, 'https://unknown.example')).toBe(
-      'v0.13',
-    );
-    expect(resolveFredCompatibility('pr240')).toBe('pr240');
-  });
+function refusal(value: string): unknown {
+  try {
+    assertFredCompatibilityEnvUnused(value);
+  } catch (err) {
+    return err;
+  }
+  return undefined;
+}
 
-  it('snapshots and canonicalizes URL maps, preserving provider paths', () => {
-    const input = { 'https://FRED.example:443/api/': 'pr240' as const };
-    const config = normalizeFredCompatibility(input);
-    delete (input as Partial<typeof input>)['https://FRED.example:443/api/'];
-    expect(Object.isFrozen(config)).toBe(true);
-    expect(resolveFredCompatibility(config, 'https://fred.example/api')).toBe(
-      'pr240',
-    );
-    expect(resolveFredCompatibility(config, 'https://fred.example/other')).toBe(
-      'v0.13',
-    );
-  });
-
-  it('canonicalizes a provider URL with a long interior slash run in linear time', () => {
-    const url = `https://fred.example/${'/'.repeat(100_000)}api/`;
-    const started = performance.now();
-    expect(resolveFredCompatibility({ [url]: 'pr240' }, url)).toBe('pr240');
-    expect(performance.now() - started).toBeLessThan(500);
-  });
-
-  it('lets an explicit call override either configuration shape', () => {
-    expect(resolveFredCompatibility('pr240', undefined, 'v0.13')).toBe('v0.13');
-    expect(resolveFredCompatibility({}, undefined, 'pr240')).toBe('pr240');
+describe('MANIFEST_FRED_COMPATIBILITY startup check', () => {
+  it.each([
+    ['unset', undefined],
+    ['the current mode', 'pr240'],
+    ['the current mode with surrounding whitespace', ' pr240\n'],
+    ['a provider map of current modes', '{"https://fred.example/":"pr240"}'],
+    [
+      'a multi-provider map of current modes',
+      '{"https://a.example":"pr240","https://b.example/api":"pr240"}',
+    ],
+    // Selects nothing, exactly like leaving the variable unset.
+    ['an empty provider map', '{}'],
+  ])('accepts %s', (_name, value) => {
+    expect(() => assertFredCompatibilityEnvUnused(value)).not.toThrow();
   });
 
   it.each([
-    null,
-    [],
-    13,
-    'latest',
-    { 'fred.example': 'pr240' },
-    { 'ftp://fred.example': 'pr240' },
-    { 'https://fred.example': 'latest' },
-    { 'https://fred.example': 'pr240', 'https://fred.example/': 'v0.13' },
-  ])('rejects invalid configuration %j', (value) => {
-    expect(() =>
-      normalizeFredCompatibility(value as FredCompatibilityConfig),
-    ).toThrow();
+    ['the removed mode', 'v0.13'],
+    ['the removed mode with whitespace', ' v0.13 '],
+    [
+      'a provider map selecting the removed mode',
+      '{"https://a.example":"v0.13"}',
+    ],
+    [
+      'a mixed provider map',
+      '{"https://a.example":"pr240","https://b.example":"v0.13"}',
+    ],
+    ['an unknown mode', 'latest'],
+    ['a map with an unknown mode', '{"https://a.example":"latest"}'],
+    ['an empty value', ''],
+    ['malformed JSON', '{'],
+    ['a JSON null', 'null'],
+    ['a JSON array', '["pr240"]'],
+    ['a JSON string', '"pr240"'],
+    ['a different spelling of the current mode', 'PR240'],
+  ])('refuses %s', (_name, value) => {
+    const err = refusal(value);
+    expect(err).toBeInstanceOf(ManifestMCPError);
+    expect((err as ManifestMCPError).code).toBe(
+      ManifestMCPErrorCode.INVALID_CONFIG,
+    );
+    expect((err as ManifestMCPError).message).toContain(
+      'Fred v0.13 support was removed',
+    );
+    expect((err as ManifestMCPError).message).toContain(
+      'Unset MANIFEST_FRED_COMPATIBILITY',
+    );
   });
 
-  it('requires a URL when resolving a map without a call override', () => {
-    expect(() => resolveFredCompatibility({})).toThrow(
-      'provider URL is required',
-    );
+  it('does not echo the configured value, which can carry provider credentials', () => {
+    const err = refusal('{"https://user:hunter2@fred.example":"v0.13"}');
+    expect((err as ManifestMCPError).message).not.toContain('hunter2');
+    expect((err as ManifestMCPError).message).not.toContain('fred.example');
   });
 });

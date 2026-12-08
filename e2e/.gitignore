@@ -1,2 +1,3 @@
-# Separate immutable legacy provider checkout; never move the schema submodule.
-.fred-v013/
+# Production stack sources (Fred v0.14.3, manifest-ledger v2.4.0): separate
+# immutable checkouts, so the submodules keep tracking what comes next.
+.production/

@@ -8,7 +8,6 @@ import {
 import { runAcceptanceFlow } from '@manifest-network/sdk-acceptance';
 import { Agent, fetch as undiciFetch } from 'undici';
 import { beforeAll, describe, expect, it, type TestContext } from 'vitest';
-import { fredCompatibility } from './helpers/fred-compatibility.js';
 
 /**
  * SDK-direct acceptance — the single tracked P0a metric (ENG-309 / spec §9).
@@ -65,9 +64,7 @@ function maintenanceCorsFetch(observed: Set<string>): typeof globalThis.fetch {
     )?.[1];
     if (operation && init?.method === 'POST') {
       const headers = new Headers(init.headers);
-      expect(headers.has('idempotency-key')).toBe(
-        fredCompatibility === 'pr240',
-      );
+      expect(headers.has('idempotency-key')).toBe(true);
       const requested = [...headers.keys()].sort();
       expect(requested).toContain('authorization');
       const origin = 'http://localhost:5173';
@@ -161,7 +158,6 @@ describe('SDK acceptance (compose-only, live chain)', () => {
         config,
         walletProvider,
         fetch: maintenanceCorsFetch(preflighted),
-        fredCompatibility,
         variant,
         skipCustomDomain,
       });

@@ -2,23 +2,19 @@ import {
   ManifestMCPError,
   ManifestMCPErrorCode,
 } from '@manifest-network/manifest-mcp-core';
-import type { FredCompatibility } from './compatibility.js';
 import {
   capProviderText,
   PROVIDER_TEXT_EXCERPT_CHARS,
   ProviderApiError,
   type ProviderApiErrorOptions,
 } from './http/provider.js';
-import {
-  isIdempotencyKeyRequired,
-  providerErrorReason,
-} from './http/provider-error-reason.js';
-import { resolveMaintenanceIdempotencyKey } from './maintenance.js';
+import { providerErrorReason } from './http/provider-error-reason.js';
 
+/** Every restart and update is one keyed command: Fred v0.14 refuses a keyless one. */
 interface MaintenanceCommand {
   readonly operation: 'restart' | 'update';
   readonly leaseUuid: string;
-  readonly idempotencyKey?: string;
+  readonly idempotencyKey: string;
 }
 
 interface MaintenanceContext extends MaintenanceCommand {
@@ -123,9 +119,7 @@ function commandDetails(
   return {
     ...errorDetails(cause),
     lease_uuid: context.leaseUuid,
-    ...(context.idempotencyKey !== undefined && {
-      idempotency_key: context.idempotencyKey,
-    }),
+    idempotency_key: context.idempotencyKey,
     operation: context.operation,
     outcome: context.outcome,
     // An uncertain POST failure alone is not evidence of submission. Accepted
@@ -174,11 +168,10 @@ function definitiveAnswer(
   const status = providerSnapshot(cause)?.status;
   const reason = providerErrorReason(cause);
   const { operation, leaseUuid, idempotencyKey } = context;
-  const keyed = idempotencyKey !== undefined;
   if (status === 410 && reason === 'maintenance_expired') {
     return {
-      summary: `The provider refused ${operation} for lease ${leaseUuid} because it is older than the newest maintenance command the provider has accepted for the lease. The command did not run${keyed ? '; do not reuse its key' : ''}.`,
-      nextStep: `Check app_status and app_releases; if the ${operation} is still needed, submit it as a new command${keyed ? ' with a new idempotency key' : ''}.`,
+      summary: `The provider refused ${operation} for lease ${leaseUuid} because it is older than the newest maintenance command the provider has accepted for the lease. The command did not run; do not reuse its key.`,
+      nextStep: `Check app_status and app_releases; if the ${operation} is still needed, submit it as a new command with a new idempotency key.`,
     };
   }
   if (status === 410 && reason === 'backend_storage_lost') {
@@ -189,9 +182,7 @@ function definitiveAnswer(
     };
   }
   if (status === 429 && reason === 'maintenance_capacity_reserved') {
-    const retry = keyed
-      ? `retry with idempotency_key ${idempotencyKey}${operation === 'update' ? ' and the exact same manifest payload' : ''}`
-      : `send the ${operation} again`;
+    const retry = `retry with idempotency_key ${idempotencyKey}${operation === 'update' ? ' and the exact same manifest payload' : ''}`;
     // Fred refuses a new command on a lease with pending work as a 409 conflict
     // before the reserve check, so the pending work is on another lease.
     return {
@@ -225,94 +216,20 @@ function typedError(
   );
 }
 
-/** Never promise command deduplication to a provider running the legacy contract. */
-export function resolveMaintenanceCommandKey(
-  compatibility: FredCompatibility,
-  idempotencyKey?: string,
-): string | undefined {
-  if (compatibility === 'pr240')
-    return resolveMaintenanceIdempotencyKey(idempotencyKey);
-  if (idempotencyKey !== undefined) {
-    throw new ManifestMCPError(
-      ManifestMCPErrorCode.INVALID_ARGUMENT,
-      'idempotencyKey requires fredCompatibility: "pr240"; Fred v0.13 does not support command deduplication.',
-    );
-  }
-  return undefined;
-}
-
-function legacyMaintenanceError(
-  cause: unknown,
-  context: MaintenanceContext,
-  code = ManifestMCPErrorCode.MAINTENANCE_REQUEST_FAILED,
-): ManifestMCPError {
-  const excerpt = capProviderText(
-    failureText(cause),
-    PROVIDER_TEXT_EXCERPT_CHARS,
-  );
-  // A PR #240 or newer provider refuses a keyless command before recording it.
-  // The refusal does not say which Fred sent it, so the fix that works on every
-  // such provider leads. The operator's tenant list existed only in Fred v0.14
-  // (PR #243 through v0.14.3); Fred removed it afterwards (PR #312), where a
-  // config that still sets it no longer loads.
-  if (isIdempotencyKeyRequired(cause)) {
-    const nextStep = `Configure this provider for PR #240 compatibility (the fredCompatibility option, or MANIFEST_FRED_COMPATIBILITY for the MCP servers) so each command carries an idempotency key, then send the ${context.operation} again. Only a provider still running Fred v0.14 has an alternative: its operator can list your address in maintenance_legacy_idempotency_tenants. Later Fred removed that list.`;
-    return typedError(
-      code,
-      `The provider refused ${context.operation} for lease ${context.leaseUuid}: it requires an Idempotency-Key on every restart and update (the Fred PR #240 maintenance contract), which this client omits in v0.13 compatibility mode. The command did not run. ${nextStep} Cause: ${excerpt}`,
-      { ...commandDetails(cause, context), next_step: nextStep },
-      cause,
-    );
-  }
-  const answer = definitiveAnswer(cause, context);
-  if (answer !== undefined) {
-    return typedError(
-      code,
-      `${answer.summary} ${answer.nextStep} Cause: ${excerpt}`,
-      { ...commandDetails(cause, context), next_step: answer.nextStep },
-      cause,
-    );
-  }
-  const guidance =
-    'Check app_status and app_releases before deliberately submitting another command. Fred v0.13 does not support command deduplication; do not automatically replay this request or close the lease to recover from this error.';
-  return typedError(
-    code,
-    `The ${context.operation} outcome for lease ${context.leaseUuid} is unknown: it may or may not have been applied. ${guidance} Cause: ${excerpt}`,
-    { ...commandDetails(cause, context), next_step: guidance },
-    cause,
-  );
-}
-
-/** Preserve the published legacy update-5xx verdict and other provider errors. */
-export function legacyUpdateError(cause: unknown, leaseUuid: string): unknown {
-  const observed = providerSnapshot(cause);
-  return observed && observed.status >= 500 && observed.status <= 599
-    ? legacyMaintenanceError(
-        cause,
-        { leaseUuid, operation: 'update', outcome: 'unknown' },
-        ManifestMCPErrorCode.UPDATE_INDETERMINATE,
-      )
-    : cause;
-}
-
 /** Keep the low-level ProviderApiError API while vetoing automatic command replay. */
 export function maintenanceRequestError(
   cause: unknown,
   leaseUuid: string,
-  idempotencyKey: string | undefined,
+  idempotencyKey: string,
   operation: 'restart' | 'update',
 ): ProviderApiError {
   const observed = providerSnapshot(cause);
-  const context = {
+  const operationError = maintenanceError(cause, {
     leaseUuid,
-    ...(idempotencyKey !== undefined && { idempotencyKey }),
+    idempotencyKey,
     operation,
-    outcome: 'unknown' as const,
-  };
-  const operationError =
-    idempotencyKey === undefined
-      ? legacyMaintenanceError(cause, context)
-      : maintenanceError(cause, { ...context, idempotencyKey });
+    outcome: 'unknown',
+  });
   const enriched = new ProviderApiError(
     observed?.status ?? 0,
     failureText(cause),
@@ -328,7 +245,7 @@ export function maintenanceRequestError(
 /** POST errors describe the logical command, including any earlier exact-key attempt. */
 export function maintenanceError(
   cause: unknown,
-  context: MaintenanceContext & { readonly idempotencyKey: string },
+  context: MaintenanceContext,
 ): ManifestMCPError {
   const { operation, leaseUuid, idempotencyKey } = context;
   // Raw helpers already minted this typed diagnostic. Expose it directly rather
@@ -408,18 +325,6 @@ export function maintenanceWaitError(
     ...commandDetails(cause, { ...context, outcome: 'accepted' }),
     ...(deadline && { reason: 'deadline' }),
   };
-  // Legacy calls have no command key for structural retry vetoes across core
-  // package copies. Retain a typed marker even when preserving another public
-  // error code; its cause still points to the original operational failure.
-  const operationalCause =
-    context.idempotencyKey === undefined
-      ? typedError(
-          ManifestMCPErrorCode.MAINTENANCE_WAIT_FAILED,
-          capProviderText(failureText(cause)),
-          details,
-          cause,
-        )
-      : cause;
   const cancelled =
     interrupted &&
     !deadline &&
@@ -431,7 +336,7 @@ export function maintenanceWaitError(
       ManifestMCPErrorCode.OPERATION_CANCELLED,
       `The provider accepted ${context.operation} for lease ${context.leaseUuid}, but waiting for readiness was cancelled. Cancellation does not revoke the command; check app_status or wait_for_app_ready. Cause: ${failureText(cause)}`,
       details,
-      operationalCause,
+      cause,
     );
   }
 
@@ -439,12 +344,7 @@ export function maintenanceWaitError(
   // retain their code. Raw POST reuse above still requires a local instance.
   const operationalCode = manifestCode(cause, true);
   if (operationalCode !== undefined) {
-    return typedError(
-      operationalCode,
-      failureText(cause),
-      details,
-      operationalCause,
-    );
+    return typedError(operationalCode, failureText(cause), details, cause);
   }
 
   const marker = typedError(

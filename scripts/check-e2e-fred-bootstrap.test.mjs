@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -232,7 +233,7 @@ test('Compose preserves provider authority without admitting a container writer 
   }
 });
 
-function generatedFredConfig(compatibility = 'pr240') {
+function generatedFredConfig() {
   const script = readFileSync(
     new URL('e2e/scripts/init_billing.sh', root),
     'utf8',
@@ -242,10 +243,11 @@ function generatedFredConfig(compatibility = 'pr240') {
     assert.notEqual(start, -1);
     const bodyStart = script.indexOf('\n', start) + 1;
     const body = script.slice(bodyStart, script.indexOf('\nYAML', bodyStart));
-    const mode = script.slice(
-      script.indexOf('case "${FRED_COMPATIBILITY'),
-      script.indexOf('\nesac') + 6,
-    );
+    // The plain assignments both stacks share, BOOTSTRAP_VERSION to CALLBACK_URL.
+    const modeStart = script.indexOf('\nBOOTSTRAP_VERSION=');
+    const modeEnd = script.indexOf('\n', script.indexOf('\nCALLBACK_URL=') + 1);
+    assert.ok(modeStart !== -1 && modeEnd > modeStart);
+    const mode = script.slice(modeStart, modeEnd);
     const env = Object.fromEntries(
       [...body.matchAll(/\$\{([A-Z_]+)\}/g)].map(([, name]) => [name, name]),
     );
@@ -254,7 +256,7 @@ function generatedFredConfig(compatibility = 'pr240') {
       ['-c', `${mode}\ncat << YAML\n${body}\nYAML\n`],
       {
         encoding: 'utf8',
-        env: { ...process.env, ...env, FRED_COMPATIBILITY: compatibility },
+        env: { ...process.env, ...env },
       },
     );
     assert.equal(result.status, 0, result.stderr);
@@ -293,7 +295,7 @@ test('generated Fred configuration supplies verified backend TLS and exact persi
   assert.equal(backend.image_data_path, undefined);
 });
 
-test('pr240 image admission floor fits the disposable 2 GiB XFS root', () => {
+test('the image admission floor fits the disposable 2 GiB XFS root', () => {
   const { backend } = generatedFredConfig();
   // mkfs.xfs leaves 507868 free 4 KiB blocks on the 2 GiB image before XFS
   // withholds its 32 MiB reserve pool. Fred checks the floor on
@@ -362,37 +364,51 @@ test('image store classification matches Fred and derives the containerd root', 
   assert.throws(() => imageDataPath(null), /Docker daemon information/);
 });
 
-test('legacy configuration keeps its supported HTTP backend and container callback topology', () => {
-  const { provider, backend } = generatedFredConfig('v0.13');
-  assert.equal(provider.backends[0].url, 'http://docker-backend:9001');
-  assert.equal(provider.backends[0].tls_ca_file, undefined);
-  assert.equal(provider.callback_base_url, 'https://providerd:8080');
-  assert.equal(provider.placement_store_db_path, '/data/placements.db');
-  assert.equal(backend.tls_cert_file, undefined);
-  assert.equal(backend.volume_mount_path, undefined);
-  assert.equal(backend.volume_data_path, '/mnt/fred-xfs');
-  // v0.13.0 predates image admission; keep its configuration semantically unchanged.
-  for (const key of Object.keys(backend))
-    assert(!key.startsWith('image_'), key);
-  const modern = parse(
+test('the production stack changes only the sources, image tags and stack name', () => {
+  const next = parse(
     readFileSync(new URL('e2e/docker-compose.yml', root), 'utf8'),
   );
-  const legacy = parse(
-    readFileSync(new URL('e2e/docker-compose.v013.yml', root), 'utf8'),
+  const production = parse(
+    readFileSync(new URL('e2e/docker-compose.production.yml', root), 'utf8'),
   );
-  assert.equal(legacy.services.providerd.build.context, './.fred-v013');
-  assert(
-    legacy.services['docker-backend'].volumes.includes(
-      'docker-backend-data:/data',
-    ),
-  );
-  assert.equal(legacy.services.init.environment.FRED_COMPATIBILITY, 'v0.13');
-  const modernNames = new Set(
-    Object.values(modern.volumes).map((volume) => volume.name),
-  );
-  for (const volume of Object.values(legacy.volumes))
-    assert(!modernNames.has(volume.name));
-  assert.equal(legacy.services['placement-init'], undefined);
+  assert.deepEqual(Object.keys(production), ['services']);
+  assert.deepEqual(Object.keys(production.services).sort(), [
+    'chain',
+    'init',
+    'placement-init',
+    'providerd',
+  ]);
+  for (const [name, source, image, dockerfile] of [
+    ['chain', 'manifest-ledger', 'mcp-e2e-chain', 'manifest-ledger'],
+    ['init', 'manifest-ledger', 'mcp-e2e-chain', 'manifest-ledger'],
+    ['placement-init', 'fred', 'mcp-e2e-fred', 'fred'],
+    ['providerd', 'fred', 'mcp-e2e-fred', 'fred'],
+  ]) {
+    const service = production.services[name];
+    assert.deepEqual(
+      Object.keys(service).sort(),
+      name === 'chain' ? ['build', 'environment', 'image'] : ['build', 'image'],
+      name,
+    );
+    // Both stacks build the same Dockerfile: the paths differ only because
+    // Compose resolves `dockerfile` against the build context.
+    assert.deepEqual(service.build, {
+      context: `./.production/${source}`,
+      dockerfile: `../../docker/${dockerfile}/Dockerfile`,
+    });
+    assert.equal(
+      next.services[name].build.dockerfile,
+      `../../e2e/docker/${dockerfile}/Dockerfile`,
+    );
+    assert.equal(next.services[name].build.context, `../submodules/${source}`);
+    // A stack must never run the other stack's binaries from a stale build.
+    assert.equal(service.image, `${image}:production`);
+    assert.equal(next.services[name].image, `${image}:local`);
+  }
+  assert.deepEqual(next.services.chain.environment, ['DEVNET_STACK=next']);
+  assert.deepEqual(production.services.chain.environment, [
+    'DEVNET_STACK=production',
+  ]);
 });
 
 test('native configuration uses the exact persistent host paths without rewriting unrelated values', () => {
@@ -717,7 +733,7 @@ if (command === 'curl' && env.FRED_TEST_FAIL_STEP === 'health') process.exit(22)
             FRED_NATIVE_BACKEND_DIR: join(f.directory, 'native'),
             FRED_DEVNET_WAIT_TIMEOUT: '1',
             FRED_BACKEND_UNIT: 'fred-bootstrap-test',
-            FRED_COMPATIBILITY: 'pr240',
+            E2E_STACK: 'next',
             FRED_TEST_SHARED: shared,
             FRED_TEST_DATA: join(f.directory, 'data'),
             FRED_TEST_LOG: join(f.directory, 'calls.jsonl'),
@@ -915,50 +931,107 @@ test('native devnet logs include the host backend journal', (t) => {
   );
 });
 
-for (const [compatibility, volume] of [
-  ['v0.13', 'mcp-e2e'],
-  ['pr240', 'mcp-e2e-v013'],
-].flatMap(([mode, prefix]) =>
-  ['shared-data', 'docker-backend-data', 'providerd-data', 'chain-data'].map(
-    (suffix) => [mode, `${prefix}-${suffix}`],
-  ),
-)) {
-  test(`${compatibility} refuses leftover ${volume} without the other volumes`, (t) => {
-    const f = nativeLauncherFixture(t);
-    const result = f.run('up', {
-      FRED_COMPATIBILITY: compatibility,
-      FRED_TEST_EXISTING_VOLUME: volume,
+// The removed Fred v0.13 devnet wrote the same host XFS root from its own
+// volumes; a machine that still has one must not start either stack over it.
+for (const stack of ['production', 'next']) {
+  for (const suffix of [
+    'shared-data',
+    'docker-backend-data',
+    'providerd-data',
+    'chain-data',
+  ]) {
+    const volume = `mcp-e2e-v013-${suffix}`;
+    test(`${stack} refuses leftover ${volume} from the removed v0.13 devnet`, (t) => {
+      const f = nativeLauncherFixture(t);
+      const result = f.run('up', {
+        E2E_STACK: stack,
+        FRED_TEST_EXISTING_VOLUME: volume,
+      });
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /storage exists/);
+      assert(
+        !f
+          .calls()
+          .some(
+            ({ command, args }) =>
+              command === 'systemd-run' || args.includes('up'),
+          ),
+      );
     });
-    assert.equal(result.status, 1, result.stderr);
-    assert.match(result.stderr, /storage exists/);
-    assert(
-      !f
-        .calls()
-        .some(
-          ({ command, args }) =>
-            command === 'systemd-run' || args.includes('up'),
-        ),
-    );
+  }
+}
+
+const composeFiles = (args) =>
+  args.flatMap((arg, index) => (args[index - 1] === '-f' ? [arg] : []));
+
+for (const [stack, files, image] of [
+  ['next', ['/e2e/docker-compose.yml'], 'mcp-e2e-fred:local'],
+  [
+    'production',
+    ['/e2e/docker-compose.yml', '/e2e/docker-compose.production.yml'],
+    'mcp-e2e-fred:production',
+  ],
+]) {
+  test(`the ${stack} stack uses its own Compose files and backend image for every command`, (t) => {
+    const f = nativeLauncherFixture(t);
+    for (const command of ['up', 'logs', 'down']) {
+      const result = f.run(command, { E2E_STACK: stack });
+      assert.equal(result.status, 0, result.stderr);
+    }
+    const composeCalls = f
+      .calls()
+      .filter(
+        ({ command, args }) => command === 'docker' && args[0] === 'compose',
+      );
+    assert.ok(composeCalls.length >= 6, JSON.stringify(composeCalls));
+    for (const { args } of composeCalls) {
+      const used = composeFiles(args);
+      assert.equal(used.length, files.length, JSON.stringify(args));
+      for (const [index, suffix] of files.entries())
+        assert.ok(used[index].endsWith(suffix), JSON.stringify(args));
+    }
+    // The native backend binary must come from this stack's Fred build.
+    const extraction = f
+      .calls()
+      .find(
+        ({ command, args }) => command === 'docker' && args[0] === 'create',
+      );
+    assert.equal(extraction.args.at(-1), image);
   });
 }
 
-test('legacy startup and shutdown use isolated Compose without native authority initialization', (t) => {
+test('an unknown stack is refused before any command runs', (t) => {
   const f = nativeLauncherFixture(t);
-  for (const command of ['up', 'down']) {
-    const result = f.run(command, { FRED_COMPATIBILITY: 'v0.13' });
-    assert.equal(result.status, 0, result.stderr);
+  for (const command of ['build', 'up', 'down', 'logs']) {
+    const result = f.run(command, { E2E_STACK: 'v0.13' });
+    assert.equal(result.status, 1, command);
+    assert.match(result.stderr, /E2E_STACK must be production or next/);
   }
-  const commands = f.calls();
-  assert(
-    !commands.some(
-      ({ command }) => command === 'systemd-run' || command === 'sh',
-    ),
+  assert.deepEqual(f.calls(), []);
+});
+
+test('the production build requires its pinned source checkouts', (t) => {
+  const launcher = readFileSync(new URL('e2e/scripts/devnet.sh', root), 'utf8');
+  // Immutable release commits: Fred v0.14.3 and manifest-ledger v2.4.0.
+  assert.match(
+    launcher,
+    /require_production_source fred d121e2635c670ed981720b7fccbc24d4c433ef69\n/,
   );
-  for (const { args } of commands.filter(({ args }) =>
-    args.includes('compose'),
-  )) {
-    assert(args.includes('mcp-e2e-v013'));
-    assert(args.some((arg) => arg.endsWith('/e2e/docker-compose.v013.yml')));
-    assert(!args.includes('--volumes'));
-  }
+  assert.match(
+    launcher,
+    /require_production_source manifest-ledger 43e2e1abd00bf7a6b1c18c447f708cddbb61d3a8\n/,
+  );
+  const f = nativeLauncherFixture(t);
+  assert.equal(f.run('build').status, 0);
+  assert.ok(f.calls().some(({ args }) => args.at(-1) === 'build'));
+  const present = ['fred', 'manifest-ledger'].every((name) =>
+    existsSync(new URL(`e2e/.production/${name}/.git`, root)),
+  );
+  // A developer who cloned them is building the stack for real.
+  if (present) return t.skip('e2e/.production is checked out');
+  const before = f.calls().length;
+  const result = f.run('build', { E2E_STACK: 'production' });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /into e2e\/\.production\//);
+  assert.equal(f.calls().length, before, 'nothing may be built');
 });

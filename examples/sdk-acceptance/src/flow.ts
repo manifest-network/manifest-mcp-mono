@@ -1,7 +1,6 @@
 import {
   createFredClient,
   type FredClient,
-  type FredCompatibility,
   type ManifestMCPConfig,
   parseFqdn,
   type WalletProvider,
@@ -22,10 +21,7 @@ import {
   updateApp,
 } from '@manifest-network/manifest-sdk/deploy';
 import { MsgFundCredit } from '@manifest-network/manifestjs/dist/codegen/liftedinit/billing/v1/tx.js'; // sanctioned
-import {
-  submitDevnetMaintenance,
-  submitLegacyDevnetMaintenance,
-} from './maintenance-admission.js';
+import { submitDevnetMaintenance } from './maintenance-admission.js';
 
 /**
  * Drift-proof deploy-spec type: derived from `deployApp`'s spec param (2nd positional, after the
@@ -42,8 +38,6 @@ export interface AcceptanceOpts {
   /** Injected fetch (cert-trusting undici in e2e; globalThis.fetch in browser). */
   fetch: typeof globalThis.fetch;
   variant: 'single' | 'stack';
-  /** Explicit provider contract; defaults to the SDK's v0.13 compatibility. */
-  fredCompatibility?: FredCompatibility;
   /**
    * Skip step 4 (setItemCustomDomain) when the chain image is too old to support the
    * custom-domain feature (manifest-ledger v2.1.0+ / manifestjs 2.4.1+). The e2e node harness
@@ -68,12 +62,10 @@ export interface AcceptanceOpts {
  * `FredAuthCtx` alongside `query`/`chain`/`fetch`/`logger`.
  */
 export async function runAcceptanceFlow(opts: AcceptanceOpts): Promise<void> {
-  const fredCompatibility = opts.fredCompatibility ?? 'v0.13';
   const client: FredClient = await createFredClient({
     config: opts.config,
     walletProvider: opts.walletProvider,
     fetch: opts.fetch,
-    fredCompatibility,
     // The compose devnet's providerd registers a loopback apiUrl (https://localhost:8080),
     // so this dev/e2e flow opts into the narrow loopback SSRF allowance (never RFC1918/metadata).
     allowLoopback: true,
@@ -179,28 +171,19 @@ export async function runAcceptanceFlow(opts: AcceptanceOpts): Promise<void> {
     const submit = <T>(
       operation: 'restart' | 'update',
       before: Awaited<ReturnType<typeof readReleases>>,
-      command: (key?: string) => Promise<T>,
+      command: (key: string) => Promise<T>,
     ) =>
-      fredCompatibility === 'pr240'
-        ? submitDevnetMaintenance({
-            operation,
-            createKey: createMaintenanceIdempotencyKey,
-            submit: command,
-            reconcile: reconcile(before),
-          })
-        : submitLegacyDevnetMaintenance({
-            operation,
-            submit: command,
-            reconcile: reconcile(before),
-          });
+      submitDevnetMaintenance({
+        operation,
+        createKey: createMaintenanceIdempotencyKey,
+        submit: command,
+        reconcile: reconcile(before),
+      });
     await submit('restart', beforeRestart, (idempotencyKey) =>
       restartApp(
         client,
         { address: addr, leaseUuid },
-        {
-          ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
-          pollOptions: { timeoutMs: 45_000 },
-        },
+        { idempotencyKey, pollOptions: { timeoutMs: 45_000 } },
       ),
     );
     const updateManifest =
@@ -234,10 +217,7 @@ export async function runAcceptanceFlow(opts: AcceptanceOpts): Promise<void> {
           leaseUuid,
           manifest: JSON.stringify(updateManifest),
         },
-        {
-          ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
-          pollOptions: { timeoutMs: 45_000 },
-        },
+        { idempotencyKey, pollOptions: { timeoutMs: 45_000 } },
       ),
     );
     await getAppLogs(client, { address: addr, leaseUuid, tail: 100 });

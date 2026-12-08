@@ -582,43 +582,15 @@ describe('validateManifest', () => {
       ['com.docker.compose.project', 'com.docker.compose.'],
       ['COM.DOCKER.COMPOSE.service', 'com.docker.compose.'],
       ['com.doc\u212Aer.compo\u017Fe.project', 'com.docker.compose.'],
-    ])('rejects PR240 reserved label %s case-insensitively', (key, prefix) => {
+    ])('rejects reserved label %s case-insensitively', (key, prefix) => {
       const service = { image: 'nginx', labels: { [key]: 'abc' } };
       for (const manifest of [service, { services: { app: service } }]) {
-        const r = validateManifest(manifest, 'pr240');
+        const r = validateManifest(manifest);
         expect(r.valid).toBe(false);
         expect(r.errors.join(' ')).toContain(key);
         expect(r.errors.join(' ')).toContain(`reserved prefix '${prefix}'`);
       }
     });
-
-    it.each([
-      'com.docker.compose.project',
-      'COM.DOCKER.COMPOSE.service',
-      'traefi\u212A.enable',
-      'com.doc\u212Aer.compo\u017Fe.project',
-    ])('defaults to v0.13 label admission for %s', (key) => {
-      const service = { image: 'nginx', labels: { [key]: 'tenant' } };
-      for (const manifest of [service, { services: { app: service } }]) {
-        expect(validateManifest(manifest).valid).toBe(true);
-        expect(validateManifest(manifest, 'v0.13').valid).toBe(true);
-        expect(validateManifest(manifest, 'pr240').valid).toBe(false);
-      }
-    });
-
-    it.each(['fred.owner', 'Fred.owner', 'traefik.enable', 'TRAEFIK.enable'])(
-      'blocks the common reserved label %s in both modes',
-      (key) => {
-        for (const mode of ['v0.13', 'pr240'] as const) {
-          expect(
-            validateManifest(
-              { image: 'nginx', labels: { [key]: 'tenant' } },
-              mode,
-            ).valid,
-          ).toBe(false);
-        }
-      },
-    );
 
     it.each([
       'traefikish.foo',
@@ -1102,18 +1074,27 @@ describe('validateManifest', () => {
       expect(result.errors.join(' ')).toContain('signed 64-bit');
     });
 
-    it('accepts parsed signed-int64 duration endpoints', () => {
-      for (const interval of [
-        Number(-9_223_372_036_854_775_808n),
-        Number(9_223_372_036_854_775_807n),
-      ]) {
-        expect(
-          validateManifest({
-            image: 'nginx',
-            health_check: { test: ['NONE'], interval },
-          }).valid,
-        ).toBe(true);
-      }
+    it('decodes both parsed signed-int64 duration endpoints', () => {
+      expect(
+        validateManifest({
+          image: 'nginx',
+          health_check: {
+            test: ['NONE'],
+            interval: Number(9_223_372_036_854_775_807n),
+          },
+        }).valid,
+      ).toBe(true);
+      // The negative endpoint is a valid duration, so only the 1ms floor refuses it.
+      const negative = validateManifest({
+        image: 'nginx',
+        health_check: {
+          test: ['NONE'],
+          interval: Number(-9_223_372_036_854_775_808n),
+        },
+      });
+      expect(negative.errors).toEqual([
+        'manifest.health_check.interval: must be 0 (the default) or at least 1ms',
+      ]);
     });
 
     it.each(['abc', '1 second', 1.5])(
@@ -1128,20 +1109,8 @@ describe('validateManifest', () => {
       },
     );
 
-    it.each(['0', '-5s', '5μs'])(
-      'accepts Go duration %j in v0.13 mode, which admitted any parsed value',
-      (interval) => {
-        expect(
-          validateManifest({
-            image: 'nginx',
-            health_check: { test: ['NONE'], interval },
-          }).valid,
-        ).toBe(true);
-      },
-    );
-
-    // Fred PR #254 (ENG-1127): PR240 admission refuses negatives and any nonzero
-    // timing below Docker's 1ms minimum, in every field and spelling.
+    // Fred v0.14 (PR #254, ENG-1127) refuses negatives and any nonzero timing
+    // below Docker's 1ms minimum, in every field and spelling.
     it.each<[string, string | number]>([
       ['interval', '-5s'],
       ['timeout', '5μs'],
@@ -1149,11 +1118,11 @@ describe('validateManifest', () => {
       ['interval', 999_999],
       ['timeout', '0.5ms'],
       ['start_period', -1],
-    ])('rejects PR240 health_check.%s %j', (field, value) => {
-      const result = validateManifest(
-        { image: 'nginx', health_check: { test: ['NONE'], [field]: value } },
-        'pr240',
-      );
+    ])('rejects health_check.%s %j', (field, value) => {
+      const result = validateManifest({
+        image: 'nginx',
+        health_check: { test: ['NONE'], [field]: value },
+      });
       expect(result.valid).toBe(false);
       expect(result.errors.join(' ')).toContain(
         `health_check.${field}: must be 0 (the default) or at least 1ms`,
@@ -1167,12 +1136,12 @@ describe('validateManifest', () => {
       ['interval', 1_000_000],
       ['timeout', '5000μs'],
       ['start_period', '1m30s'],
-    ])('accepts PR240 health_check.%s %j', (field, value) => {
+    ])('accepts health_check.%s %j', (field, value) => {
       expect(
-        validateManifest(
-          { image: 'nginx', health_check: { test: ['NONE'], [field]: value } },
-          'pr240',
-        ).valid,
+        validateManifest({
+          image: 'nginx',
+          health_check: { test: ['NONE'], [field]: value },
+        }).valid,
       ).toBe(true);
     });
 
@@ -1309,37 +1278,18 @@ describe('validateManifest', () => {
       'a\vb',
       'a:b\f',
       'a:b\v',
-    ])('rejects the PR240-invalid user spelling %j', (user) => {
+      'a:b:',
+      'a\tb',
+      'a\nb',
+      'a\rb',
+    ])('rejects the invalid user spelling %j', (user) => {
       const service = { image: 'nginx', user };
       for (const manifest of [service, { services: { app: service } }]) {
-        const result = validateManifest(manifest, 'pr240');
+        const result = validateManifest(manifest);
         expect(result.valid).toBe(false);
         expect(result.errors.join(' ')).toContain('.user:');
       }
     });
-
-    it.each(['a:b:c', 'a::b', 'a:b:', 'a\fb', 'a\vb', 'a:b\f', 'a:b\v'])(
-      'retains v0.13 user admission for %j',
-      (user) => {
-        const service = { image: 'nginx', user };
-        for (const manifest of [service, { services: { app: service } }]) {
-          expect(validateManifest(manifest).valid).toBe(true);
-          expect(validateManifest(manifest, 'v0.13').valid).toBe(true);
-          expect(validateManifest(manifest, 'pr240').valid).toBe(false);
-        }
-      },
-    );
-
-    it.each([' user', 'a\tb', 'a\nb', 'a\rb', ':group', 'user:'])(
-      'rejects the common invalid user spelling %j in both modes',
-      (user) => {
-        for (const mode of ['v0.13', 'pr240'] as const) {
-          expect(validateManifest({ image: 'nginx', user }, mode).valid).toBe(
-            false,
-          );
-        }
-      },
-    );
   });
 
   describe('bounded diagnostics', () => {
