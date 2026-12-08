@@ -29,6 +29,6 @@
     "import": "{ createManifestClient }",
     "ignore": ["crypto"],
     "gzip": true,
-    "limit": "1029575 B"
+    "limit": "1029632 B"
   }
 ]

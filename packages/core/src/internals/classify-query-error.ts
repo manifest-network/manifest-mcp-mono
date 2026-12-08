@@ -99,12 +99,43 @@ export function isNotFoundError(err: unknown): boolean {
   return false;
 }
 
-/** `details.grpcCode` of one of our own errors, which the LCD adapter sets. */
-function ownGrpcCode(err: object): number | undefined {
+/**
+ * gRPC status code for UNKNOWN. Over REST it is how the SDK reports a keeper
+ * status it has no SDK error for, when the node serves REST through ABCI.
+ */
+const GRPC_UNKNOWN = 2;
+
+/** The grpc fields of one of our own errors, which the LCD adapter sets in `details`. */
+function ownGrpcDetails(
+  err: object,
+): Pick<QueryErrorDetails, 'grpcCode' | 'grpcMessage'> {
   const details = (err as { details?: unknown }).details;
-  if (typeof details !== 'object' || details === null) return undefined;
-  const grpcCode = (details as { grpcCode?: unknown }).grpcCode;
-  return typeof grpcCode === 'number' ? grpcCode : undefined;
+  if (typeof details !== 'object' || details === null) return {};
+  const { grpcCode, grpcMessage } = details as {
+    grpcCode?: unknown;
+    grpcMessage?: unknown;
+  };
+  if (typeof grpcCode !== 'number') return {};
+  return {
+    grpcCode,
+    grpcMessage: typeof grpcMessage === 'string' ? grpcMessage : undefined,
+  };
+}
+
+function inspectUnimplemented(err: unknown): boolean {
+  if (typeof err === 'object' && err !== null) {
+    const own = ownGrpcDetails(err);
+    const { grpcCode, grpcMessage } =
+      own.grpcCode !== undefined ? own : readDetails(err);
+    if (grpcCode === GRPC_UNIMPLEMENTED) return true;
+    if (grpcCode === GRPC_UNKNOWN)
+      return (
+        grpcMessage !== undefined && RPC_UNIMPLEMENTED_RE.test(grpcMessage)
+      );
+    if (grpcCode !== undefined) return false;
+  }
+  if (err instanceof Error) return RPC_UNIMPLEMENTED_RE.test(err.message);
+  return false;
 }
 
 /**
@@ -114,24 +145,37 @@ function ownGrpcCode(err: object): number | undefined {
  * registered only to name its replacement: manifest-ledger v2.5.0 answers
  * `Query/WithdrawableAmount` this way since billing settles per stream.
  *
- * Accepts the shapes a read can produce: the LCD adapter's `ManifestMCPError`
- * (`details.grpcCode`), a RAW LCD error from a caller's own manifestjs client
- * (grpc envelope), and a plain RPC `Error` (message text only).
+ * The answer reaches a read in three forms:
+ *  1. a grpc envelope with `code: 12`, over REST on a node that serves REST
+ *     through its gRPC server. Either the LCD adapter's `ManifestMCPError`
+ *     (`details.grpcCode`) or a RAW LCD error from a caller's own manifestjs
+ *     client;
+ *  2. a grpc envelope with `code: 2` (Unknown) whose message carries the status
+ *     text, over REST on a node with `grpc.enable = false`. That node serves
+ *     REST through ABCI: the SDK reports the keeper's status as `unknown
+ *     request`, and the REST layer has only Unknown for it (HTTP 500);
+ *  3. a plain RPC `Error` whose message carries the same status text.
  *
  * Deliberately NOT keyed on HTTP 501, for the reason {@link isNotFoundError}
  * is not keyed on 404: a proxy that answers 501 itself carries no envelope and
- * says nothing about the chain. A structured code, when there is one, decides
- * alone; message text is read only when there is none.
+ * says nothing about the chain. A structured code, when there is one, decides:
+ * only Unknown is the wrapper whose message is read, and any other code is that
+ * code's own verdict whatever its message quotes.
+ *
+ * Never throws. It runs inside a read's rejection handler, ahead of the guarded
+ * error boundary in `cosmos.ts`, so an error it cannot inspect (a getter that
+ * throws) is answered `false` and the caller rethrows the original. Throwing
+ * here would replace that rejection with the getter's own error, and with it
+ * the original's retry verdict.
  *
  * Internal: not on the package barrel.
  */
 export function isUnimplementedError(err: unknown): boolean {
-  if (typeof err === 'object' && err !== null) {
-    const grpcCode = ownGrpcCode(err) ?? readDetails(err).grpcCode;
-    if (grpcCode !== undefined) return grpcCode === GRPC_UNIMPLEMENTED;
+  try {
+    return inspectUnimplemented(err);
+  } catch {
+    return false;
   }
-  if (err instanceof Error) return RPC_UNIMPLEMENTED_RE.test(err.message);
-  return false;
 }
 
 /**

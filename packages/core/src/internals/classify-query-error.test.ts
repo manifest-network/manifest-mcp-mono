@@ -177,6 +177,69 @@ describe('isUnimplementedError', () => {
     ).toBe(true);
   });
 
+  // A node with `api.enable = true` and `grpc.enable = false` serves REST
+  // through ABCI. The SDK turns the keeper's status into `unknown request`,
+  // then into gRPC Unknown: HTTP 500, `code: 2`, the status text in `message`.
+  const ABCI_FALLBACK = {
+    code: 2,
+    message: `rpc error: code = Unimplemented desc = ${KEEPER_TEXT}: unknown request`,
+    details: [],
+  };
+
+  it('accepts the REST-over-ABCI envelope (code 2 carrying the status text)', () => {
+    expect(isUnimplementedError(axiosError(500, ABCI_FALLBACK))).toBe(true);
+    expect(
+      isUnimplementedError(
+        classifyLcdError('withdrawableAmount', axiosError(500, ABCI_FALLBACK)),
+      ),
+    ).toBe(true);
+  });
+
+  it('rejects gRPC Unknown that does not carry the status text', () => {
+    expect(
+      isUnimplementedError(
+        axiosError(500, { code: 2, message: 'panic: runtime error' }),
+      ),
+    ).toBe(false);
+  });
+
+  // Only Unknown is the wrapper. Any other structured code is that code's own
+  // verdict, whatever its message quotes.
+  it('rejects another structured code even when its message carries the status text', () => {
+    expect(
+      isUnimplementedError(
+        axiosError(500, { code: 13, message: ABCI_FALLBACK.message }),
+      ),
+    ).toBe(false);
+    expect(
+      isUnimplementedError(
+        classifyLcdError(
+          'withdrawableAmount',
+          axiosError(404, { code: 5, message: ABCI_FALLBACK.message }),
+        ),
+      ),
+    ).toBe(false);
+  });
+
+  // The classifier runs inside a rejection handler, ahead of the guarded error
+  // boundary. An error it cannot inspect is not this verdict; throwing here
+  // would replace the original rejection.
+  it.each(['details', 'response', 'message'])(
+    'answers false, without throwing, when reading %s throws',
+    (key) => {
+      const hostile = Object.defineProperty(
+        new ManifestMCPError(ManifestMCPErrorCode.INVALID_CONFIG, 'bad config'),
+        key,
+        {
+          get() {
+            throw new Error('fetch failed');
+          },
+        },
+      );
+      expect(isUnimplementedError(hostile)).toBe(false);
+    },
+  );
+
   // A proxy that answers 501 itself says nothing about what the chain serves.
   it('rejects a 501 without a grpc envelope', () => {
     expect(

@@ -2,6 +2,7 @@ import { LeaseState } from '@manifest-network/manifestjs/dist/codegen/liftedinit
 import { describe, expect, it, vi } from 'vitest';
 import {
   makeMockClientManager,
+  makeMockConfig,
   makeMockQueryClient,
   makeReadCtx,
 } from './__test-utils__/mocks.js';
@@ -17,7 +18,7 @@ import {
   getSKUs,
   getWithdrawableAmount,
 } from './tools/reads.js';
-import { ManifestMCPErrorCode } from './types.js';
+import { ManifestMCPError, ManifestMCPErrorCode } from './types.js';
 
 // §9 CROSS-FACE EQUIVALENCE — brand-erased VALUE equivalence over the OVERLAPPING chain data
 // (NOT whole-object identity). `cosmosQuery(clientManager, module, subcommand, args)` returns a
@@ -230,5 +231,44 @@ describe('§9 cross-face equivalence (typed read vs cosmos_query stringly face)'
       },
     });
     expect(withdrawableAmount).toHaveBeenCalledTimes(2);
+  });
+
+  // The route's rejection handler runs ahead of cosmosQuery's guarded error
+  // boundary. An error it cannot inspect must reach that boundary untouched: a
+  // throw from the handler would replace a permanent INVALID_CONFIG with the
+  // getter's own "fetch failed", which reads as transient and is retried.
+  it('withdrawable-amount keeps a permanent rejection whose details cannot be read', async () => {
+    const original = Object.defineProperty(
+      new ManifestMCPError(ManifestMCPErrorCode.INVALID_CONFIG, 'bad config'),
+      'details',
+      {
+        get() {
+          throw new Error('fetch failed');
+        },
+      },
+    );
+    const client = makeMockQueryClient();
+    const withdrawableAmount = vi
+      .mocked(client.liftedinit.billing.v1.withdrawableAmount)
+      .mockRejectedValue(original);
+    const chain = makeMockClientManager({
+      queryClient: client,
+      config: {
+        ...makeMockConfig(),
+        retry: { maxRetries: 2, baseDelayMs: 1, maxDelayMs: 1 },
+      },
+    }) as unknown as CosmosClientManager;
+
+    const error = await cosmosQuery(chain, 'billing', 'withdrawable-amount', [
+      VALID_UUID,
+    ]).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toMatchObject({ code: ManifestMCPErrorCode.INVALID_CONFIG });
+    expect(Object.getOwnPropertyDescriptor(error, 'cause')?.value).toBe(
+      original,
+    );
+    expect(withdrawableAmount).toHaveBeenCalledTimes(1);
   });
 });

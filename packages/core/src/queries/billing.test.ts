@@ -122,6 +122,30 @@ describe('routeBillingQuery', () => {
       );
     });
 
+    // REST on a node with gRPC disabled: served through ABCI, reported as
+    // gRPC Unknown (HTTP 500) with the keeper's status text in the message.
+    it('reports UNSUPPORTED_QUERY for the REST-over-ABCI answer', async () => {
+      const qc = makeMockBillingClient();
+      mockMethod(qc, 'withdrawableAmount').mockRejectedValue(
+        new ManifestMCPError(
+          ManifestMCPErrorCode.QUERY_FAILED,
+          'LCD query "withdrawableAmount" failed: Request failed with status code 500',
+          {
+            httpStatus: 500,
+            grpcCode: 2,
+            grpcMessage:
+              'rpc error: code = Unimplemented desc = per-lease withdrawable amounts are no longer available: settlement is per stream, use ProviderWithdrawable or StreamsByProvider: unknown request',
+          },
+        ),
+      );
+      await expect(
+        routeBillingQuery(qc, 'withdrawable-amount', [LEASE]),
+      ).rejects.toMatchObject({
+        code: ManifestMCPErrorCode.UNSUPPORTED_QUERY,
+        details: { replacement: 'provider-withdrawable' },
+      });
+    });
+
     it('leaves any other failure unchanged', async () => {
       const qc = makeMockBillingClient();
       const boom = new Error('socket hang up');

@@ -463,6 +463,20 @@ describe('getWithdrawableAmount on a per-stream chain (ledger v2.5.0)', () => {
         `Query failed with (6): rpc error: code = Unimplemented desc = ${KEEPER_TEXT}: unknown request`,
       ),
     ],
+    [
+      // REST on a node with gRPC disabled: the SDK serves the query through
+      // ABCI and reports the keeper's status as gRPC Unknown.
+      'REST-over-ABCI',
+      new ManifestMCPError(
+        ManifestMCPErrorCode.QUERY_FAILED,
+        'LCD query "withdrawableAmount" failed: Request failed with status code 500',
+        {
+          httpStatus: 500,
+          grpcCode: 2,
+          grpcMessage: `rpc error: code = Unimplemented desc = ${KEEPER_TEXT}: unknown request`,
+        },
+      ),
+    ],
   ])(
     'rejects the %s answer with UNSUPPORTED_QUERY naming the replacement',
     async (_transport, chainError) => {
@@ -501,6 +515,25 @@ describe('getWithdrawableAmount on a per-stream chain (ledger v2.5.0)', () => {
     await expect(
       getWithdrawableAmount(makeReadCtx({ query: client }), VALID_UUID),
     ).rejects.toBe(boom);
+  });
+
+  it('rethrows the original rejection when its details cannot be read', async () => {
+    const client = makeMockQueryClient();
+    const original = Object.defineProperty(
+      new ManifestMCPError(ManifestMCPErrorCode.INVALID_CONFIG, 'bad config'),
+      'details',
+      {
+        get() {
+          throw new Error('fetch failed');
+        },
+      },
+    );
+    vi.mocked(
+      client.liftedinit.billing.v1.withdrawableAmount,
+    ).mockRejectedValue(original);
+    await expect(
+      getWithdrawableAmount(makeReadCtx({ query: client }), VALID_UUID),
+    ).rejects.toBe(original);
   });
 });
 
