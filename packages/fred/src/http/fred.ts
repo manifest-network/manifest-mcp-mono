@@ -241,6 +241,21 @@ export async function updateLease(
  * backend's error body was off-contract (ENG-620/ENG-739), 503 placement unresolvable
  * (since v0.14.2 also `inventory_reconciling`, refused before anything was recorded).
  * This response contract has no structured non-adoption verdict for safe rollback.
+ *
+ * Repeating the call for the same target and source, with a fresh token, is how Fred
+ * after v0.14.3 (PR #372) answers a first attempt whose answer was lost or an error:
+ * 409 `target_busy` while that restore runs, and 202 again once a backend accepted it,
+ * including after the target became ACTIVE. Only the 202 is evidence, and it is
+ * positive: a backend accepted this restore, not that it finished or succeeded, so
+ * read the target's status as after any 202.
+ *
+ * A refusal establishes nothing about adoption. Fred looks for a repeat only while the
+ * target is ACTIVE (`handlers.go` RestoreLease), so a target that adopted the data and
+ * has since closed, through credit exhaustion for example, gets 409
+ * `target_not_pending` like one never restored. Fred through v0.14.3 refuses every
+ * non-PENDING target that way, a restore that succeeded included. After a refusal,
+ * check the target's status and the source's retention. `restoreApp` never repeats
+ * the POST: it creates a new target on every call.
  */
 export async function restoreLease(
   providerUrl: string,

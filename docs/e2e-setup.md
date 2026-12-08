@@ -130,11 +130,18 @@ and journals live in `mcp-e2e-docker-backend-data`, and placement authority live
 in `mcp-e2e-providerd-data`. The native backend opens the host paths of its
 named-volume journals; they are not copied into temporary storage. Existing
 authority is verified at service startup.
-The initializers refuse to replace partial, mismatched, or old authority. A
-devnet created before this bootstrap needs Fred's documented upgrade procedure,
-or a complete reset of the disposable devnet using the cleanup below followed
-by a new XFS image. Deleting only Docker volumes or only the XFS image leaves an
-incomplete storage identity and prevents startup.
+The initializers refuse to replace partial, mismatched, or old authority. The
+pinned Fred no longer converts v0.13 data: a devnet created before this
+bootstrap needs a complete reset of the disposable devnet using the cleanup
+below followed by a new XFS image. Deleting only Docker volumes or only the XFS
+image leaves an incomplete storage identity and prevents startup.
+
+A devnet last started on a Fred v0.14 pin can keep its storage only if that
+backend finished every volume deletion: with the backend stopped,
+`ls -d /mnt/fred-xfs/.fred-xfs-delete-*` must list nothing. The pinned Fred
+refuses to start on a v0.14 delete stage and leaves it untouched. It deletes a
+volume by renaming it to a tombstone that Fred v0.14 refuses in turn, so do not
+move this storage back to an older pin. When in doubt, reset the devnet.
 PR240 configuration bootstrap `4` adds image admission. A devnet initialized
 with an earlier Fred pin stops at the `init` service with
 `Fred bootstrap version '3' does not match required '4'`. Its generated backend
