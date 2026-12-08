@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { ManifestMCPError, ManifestMCPErrorCode } from '../types.js';
-import { classifyLcdError, isNotFoundError } from './classify-query-error.js';
+import {
+  classifyLcdError,
+  isNotFoundError,
+  isUnimplementedError,
+} from './classify-query-error.js';
 
 /** An axios-shaped rejection: what @cosmology/lcd actually throws. */
 function axiosError(status: number, data: unknown): Error {
@@ -137,4 +141,79 @@ describe('isNotFoundError', () => {
   it.each([undefined, null, 'not found', 42])('rejects non-error %p', (v) => {
     expect(isNotFoundError(v)).toBe(false);
   });
+});
+
+// manifest-ledger v2.5.0 keeps Query/WithdrawableAmount registered but answers
+// it with gRPC Unimplemented (per-stream settlement). These are the three shapes
+// that answer reaches a read in.
+describe('isUnimplementedError', () => {
+  const KEEPER_TEXT =
+    'per-lease withdrawable amounts are no longer available: settlement is per stream, use ProviderWithdrawable or StreamsByProvider';
+
+  it('accepts the LCD adapter error (details.grpcCode 12)', () => {
+    expect(
+      isUnimplementedError(
+        classifyLcdError(
+          'withdrawableAmount',
+          axiosError(501, { code: 12, message: KEEPER_TEXT, details: [] }),
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it('accepts a raw LCD envelope from a caller-owned manifestjs client', () => {
+    expect(
+      isUnimplementedError(axiosError(501, { code: 12, message: KEEPER_TEXT })),
+    ).toBe(true);
+  });
+
+  it('accepts the RPC text form', () => {
+    expect(
+      isUnimplementedError(
+        new Error(
+          `Query failed with (6): rpc error: code = Unimplemented desc = ${KEEPER_TEXT}: unknown request`,
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  // A proxy that answers 501 itself says nothing about what the chain serves.
+  it('rejects a 501 without a grpc envelope', () => {
+    expect(
+      isUnimplementedError(axiosError(501, '<html>Not Implemented</html>')),
+    ).toBe(false);
+    expect(
+      isUnimplementedError(
+        classifyLcdError(
+          'withdrawableAmount',
+          axiosError(501, { error: 'not_implemented' }),
+        ),
+      ),
+    ).toBe(false);
+  });
+
+  it('rejects other grpc codes', () => {
+    expect(isUnimplementedError(axiosError(404, { code: 5 }))).toBe(false);
+    expect(isUnimplementedError(axiosError(500, { code: 13 }))).toBe(false);
+    expect(
+      isUnimplementedError(
+        new Error('Query failed with (22): rpc error: code = NotFound'),
+      ),
+    ).toBe(false);
+  });
+
+  // The envelope is authoritative when present: text that merely mentions the
+  // word must not override a different structured code.
+  it('prefers the structured code over message text', () => {
+    const err = axiosError(500, { code: 13 });
+    err.message = 'rpc error: code = Unimplemented';
+    expect(isUnimplementedError(err)).toBe(false);
+  });
+
+  it.each([undefined, null, 'Unimplemented', 12])(
+    'rejects non-error %p',
+    (v) => {
+      expect(isUnimplementedError(v)).toBe(false);
+    },
+  );
 });

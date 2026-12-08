@@ -56,6 +56,9 @@ function makeMockBillingClient(overrides?: {
         v1: {
           creditAccount: vi.fn().mockResolvedValue(creditAccount),
           providerWithdrawable: vi.fn().mockResolvedValue(providerWithdrawable),
+          withdrawableAmount: vi
+            .fn()
+            .mockResolvedValue({ amounts: [{ denom: 'upwr', amount: '7' }] }),
           leaseByCustomDomain: vi.fn().mockResolvedValue(leaseByCustomDomain),
         },
       },
@@ -82,6 +85,50 @@ describe('routeBillingQuery', () => {
       await expect(
         routeBillingQuery(qc, 'credit-account', []),
       ).rejects.toThrow();
+    });
+  });
+
+  describe('withdrawable-amount', () => {
+    const LEASE = '01912345-6789-7abc-8def-0123456789ab';
+
+    it('surfaces the lease amounts on a chain that settles per lease', async () => {
+      const qc = makeMockBillingClient();
+      await expect(
+        routeBillingQuery(qc, 'withdrawable-amount', [LEASE]),
+      ).resolves.toEqual({ amounts: [{ denom: 'upwr', amount: '7' }] });
+    });
+
+    // manifest-ledger v2.5.0 answers this method with gRPC Unimplemented.
+    it('reports UNSUPPORTED_QUERY naming provider-withdrawable on a per-stream chain', async () => {
+      const qc = makeMockBillingClient();
+      mockMethod(qc, 'withdrawableAmount').mockRejectedValue(
+        new Error(
+          'Query failed with (6): rpc error: code = Unimplemented desc = per-lease withdrawable amounts are no longer available: settlement is per stream, use ProviderWithdrawable or StreamsByProvider: unknown request',
+        ),
+      );
+      const error = await routeBillingQuery(qc, 'withdrawable-amount', [
+        LEASE,
+      ]).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(error).toBeInstanceOf(ManifestMCPError);
+      expect(error).toMatchObject({
+        code: ManifestMCPErrorCode.UNSUPPORTED_QUERY,
+        details: { replacement: 'provider-withdrawable' },
+      });
+      expect((error as ManifestMCPError).message).toMatch(
+        /per stream.*billing provider-withdrawable/s,
+      );
+    });
+
+    it('leaves any other failure unchanged', async () => {
+      const qc = makeMockBillingClient();
+      const boom = new Error('socket hang up');
+      mockMethod(qc, 'withdrawableAmount').mockRejectedValue(boom);
+      await expect(
+        routeBillingQuery(qc, 'withdrawable-amount', [LEASE]),
+      ).rejects.toBe(boom);
     });
   });
 

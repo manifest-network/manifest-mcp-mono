@@ -441,6 +441,69 @@ describe('getLease not-found (ENG-536)', () => {
   });
 });
 
+// manifest-ledger v2.5.0 settles billing per stream: the chain keeps the method
+// but answers gRPC Unimplemented. The read reports that as a permanent
+// UNSUPPORTED_QUERY naming the replacement, never as "no such lease".
+describe('getWithdrawableAmount on a per-stream chain (ledger v2.5.0)', () => {
+  const KEEPER_TEXT =
+    'per-lease withdrawable amounts are no longer available: settlement is per stream, use ProviderWithdrawable or StreamsByProvider';
+
+  it.each([
+    [
+      'LCD',
+      new ManifestMCPError(
+        ManifestMCPErrorCode.QUERY_FAILED,
+        'LCD query "withdrawableAmount" failed: Request failed with status code 501',
+        { httpStatus: 501, grpcCode: 12, grpcMessage: KEEPER_TEXT },
+      ),
+    ],
+    [
+      'RPC',
+      new Error(
+        `Query failed with (6): rpc error: code = Unimplemented desc = ${KEEPER_TEXT}: unknown request`,
+      ),
+    ],
+  ])(
+    'rejects the %s answer with UNSUPPORTED_QUERY naming the replacement',
+    async (_transport, chainError) => {
+      const client = makeMockQueryClient();
+      vi.mocked(
+        client.liftedinit.billing.v1.withdrawableAmount,
+      ).mockRejectedValue(chainError);
+      const error = await getWithdrawableAmount(
+        makeReadCtx({ query: client }),
+        VALID_UUID,
+      ).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(error).toBeInstanceOf(ManifestMCPError);
+      expect(error).toMatchObject({
+        code: ManifestMCPErrorCode.UNSUPPORTED_QUERY,
+        details: { replacement: 'provider-withdrawable' },
+      });
+      expect((error as ManifestMCPError).message).toMatch(
+        /per stream.*providerWithdrawable/s,
+      );
+    },
+  );
+
+  it('leaves any other failure unchanged', async () => {
+    const client = makeMockQueryClient();
+    const boom = new ManifestMCPError(
+      ManifestMCPErrorCode.QUERY_FAILED,
+      'boom',
+      { httpStatus: 500, grpcCode: 13 },
+    );
+    vi.mocked(
+      client.liftedinit.billing.v1.withdrawableAmount,
+    ).mockRejectedValue(boom);
+    await expect(
+      getWithdrawableAmount(makeReadCtx({ query: client }), VALID_UUID),
+    ).rejects.toBe(boom);
+  });
+});
+
 describe('getWithdrawableAmount not-found (ENG-536)', () => {
   it('returns null when the lease is absent', async () => {
     const client = makeMockQueryClient();

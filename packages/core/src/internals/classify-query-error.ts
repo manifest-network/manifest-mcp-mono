@@ -15,6 +15,16 @@ const GRPC_NOT_FOUND = 5;
  */
 const RPC_NOT_FOUND_RE = /rpc error: code = NotFound/i;
 
+/** gRPC status code for UNIMPLEMENTED. grpc-gateway maps it to HTTP 501 — but NOT vice versa. */
+const GRPC_UNIMPLEMENTED = 12;
+
+/**
+ * The RPC text form of a gRPC Unimplemented status. The Cosmos SDK wraps any
+ * status it has no SDK error for as `unknown request` and keeps the status text,
+ * so this is the same construction as {@link RPC_NOT_FOUND_RE}.
+ */
+const RPC_UNIMPLEMENTED_RE = /rpc error: code = Unimplemented/i;
+
 /**
  * @public — structured transport detail carried by query errors. Fields are absent
  * when the transport cannot supply them (RPC has no HTTP layer; a proxy 404 has no
@@ -86,6 +96,41 @@ export function isNotFoundError(err: unknown): boolean {
     if (grpcCode !== undefined) return grpcCode === GRPC_NOT_FOUND;
   }
   if (err instanceof Error) return RPC_NOT_FOUND_RE.test(err.message);
+  return false;
+}
+
+/** `details.grpcCode` of one of our own errors, which the LCD adapter sets. */
+function ownGrpcCode(err: object): number | undefined {
+  const details = (err as { details?: unknown }).details;
+  if (typeof details !== 'object' || details === null) return undefined;
+  const grpcCode = (details as { grpcCode?: unknown }).grpcCode;
+  return typeof grpcCode === 'number' ? grpcCode : undefined;
+}
+
+/**
+ * True when `err` means "the chain answered: this method is not served".
+ *
+ * A chain gives that answer for a method it never had, and for one it keeps
+ * registered only to name its replacement: manifest-ledger v2.5.0 answers
+ * `Query/WithdrawableAmount` this way since billing settles per stream.
+ *
+ * Accepts the shapes a read can produce: the LCD adapter's `ManifestMCPError`
+ * (`details.grpcCode`), a RAW LCD error from a caller's own manifestjs client
+ * (grpc envelope), and a plain RPC `Error` (message text only).
+ *
+ * Deliberately NOT keyed on HTTP 501, for the reason {@link isNotFoundError}
+ * is not keyed on 404: a proxy that answers 501 itself carries no envelope and
+ * says nothing about the chain. A structured code, when there is one, decides
+ * alone; message text is read only when there is none.
+ *
+ * Internal: not on the package barrel.
+ */
+export function isUnimplementedError(err: unknown): boolean {
+  if (typeof err === 'object' && err !== null) {
+    const grpcCode = ownGrpcCode(err) ?? readDetails(err).grpcCode;
+    if (grpcCode !== undefined) return grpcCode === GRPC_UNIMPLEMENTED;
+  }
+  if (err instanceof Error) return RPC_UNIMPLEMENTED_RE.test(err.message);
   return false;
 }
 

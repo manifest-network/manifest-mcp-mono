@@ -195,4 +195,40 @@ describe('§9 cross-face equivalence (typed read vs cosmos_query stringly face)'
     );
     expect(norm(typed)).toEqual(norm(field(stringly, 'amounts')));
   });
+
+  // manifest-ledger v2.5.0 answers Query/WithdrawableAmount with Unimplemented.
+  // Both faces must give the same permanent verdict, through the real route and
+  // error attribution, and ask the chain once.
+  it('both faces report a per-stream chain as UNSUPPORTED_QUERY, without a retry', async () => {
+    const client = makeMockQueryClient();
+    const withdrawableAmount = vi
+      .mocked(client.liftedinit.billing.v1.withdrawableAmount)
+      .mockRejectedValue(
+        new Error(
+          'Query failed with (6): rpc error: code = Unimplemented desc = per-lease withdrawable amounts are no longer available: settlement is per stream, use ProviderWithdrawable or StreamsByProvider: unknown request',
+        ),
+      );
+    const { ctx, chain } = makeCrossfaceCtx(client);
+    const expected = {
+      code: ManifestMCPErrorCode.UNSUPPORTED_QUERY,
+      details: { replacement: 'provider-withdrawable' },
+    };
+
+    await expect(getWithdrawableAmount(ctx, VALID_UUID)).rejects.toMatchObject(
+      expected,
+    );
+    expect(withdrawableAmount).toHaveBeenCalledTimes(1);
+
+    await expect(
+      cosmosQuery(chain, 'billing', 'withdrawable-amount', [VALID_UUID]),
+    ).rejects.toMatchObject({
+      ...expected,
+      details: {
+        ...expected.details,
+        module: 'billing',
+        subcommand: 'withdrawable-amount',
+      },
+    });
+    expect(withdrawableAmount).toHaveBeenCalledTimes(2);
+  });
 });

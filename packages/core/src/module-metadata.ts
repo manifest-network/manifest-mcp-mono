@@ -219,11 +219,13 @@ export const QUERY_MODULES = {
       },
       {
         name: 'withdrawable-amount',
-        description: 'Query withdrawable amount for a lease',
+        description:
+          'Deprecated: query withdrawable amount for a lease. Only a chain up to manifest-ledger v2.4.0 answers; v2.5.0 settles per stream, use provider-withdrawable',
       },
       {
         name: 'provider-withdrawable',
-        description: 'Query withdrawable amount for a provider',
+        description:
+          'Query withdrawable amount for a provider, one page at a time (sum the pages until nextKey is absent)',
       },
       {
         name: 'credit-estimate',
@@ -579,8 +581,9 @@ export const TX_MODULES = {
       },
       {
         name: 'withdraw',
-        description: 'Withdraw earnings from leases',
-        args: '<lease-uuid>... OR --provider <provider-uuid> [--limit <1-100>]',
+        description:
+          'Withdraw the earnings of a provider. Naming lease UUIDs is deprecated: manifest-ledger v2.5.0 settles per stream and rejects it, so use --provider',
+        args: '--provider <provider-uuid> [--limit <1-100>] [--key <base64-cursor>] OR (deprecated) <lease-uuid>...',
       },
       {
         name: 'create-lease-for-tenant',

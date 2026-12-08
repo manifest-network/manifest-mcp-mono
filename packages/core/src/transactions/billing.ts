@@ -188,6 +188,9 @@ export function buildBillingMessages(
       // previous MsgWithdrawResponse.next_key here to resume paging. Empty =
       // start from the beginning. Rejected by the chain's ValidateBasic when
       // lease_uuids is set (guarded below via the lease-mode flag check).
+      // --limit and the cursor count leases up to manifest-ledger v2.4.0 and
+      // streams (one per tenant and denom) from v2.5.0; the paging loop is the
+      // same on both.
       let key: Uint8Array = new Uint8Array();
 
       if (providerFlag.value) {
@@ -234,7 +237,11 @@ export function buildBillingMessages(
           );
         }
       } else {
-        // Lease-specific withdrawal mode
+        // Lease-specific withdrawal mode. Deprecated: manifest-ledger v2.5.0
+        // settles per stream and rejects a MsgWithdraw that names leases
+        // ("lease_uuids is no longer supported"). A chain up to v2.4.0 still
+        // accepts it, and nothing here can tell which chain it talks to, so the
+        // message is still built and the chain decides.
         // Check for unexpected flags (--limit without --provider is invalid)
         const unexpectedFlags = args.filter((arg) => arg.startsWith('--'));
         if (unexpectedFlags.length > 0) {

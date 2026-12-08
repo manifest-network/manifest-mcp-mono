@@ -260,5 +260,11 @@ export interface ManifestReadClient extends QueryCtx {
   getSKUs: BoundFn<typeof getSKUs>;
   getProviders: BoundFn<typeof getProviders>;
   getBillingParams: BoundFn<typeof getBillingParams>;
+  /**
+   * @deprecated manifest-ledger v2.5.0 settles billing per stream, so a lease has
+   * no withdrawable amount of its own and this rejects with `UNSUPPORTED_QUERY`
+   * there. Use `client.query.liftedinit.billing.v1.providerWithdrawable`, which
+   * answers on every chain version. To be removed in a later breaking release.
+   */
   getWithdrawableAmount: BoundFn<typeof getWithdrawableAmount>;
 }
