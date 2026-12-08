@@ -52,8 +52,6 @@ export type {
   CreateFredClientOptions,
   FredActions,
   FredClient,
-  FredCompatibility,
-  FredCompatibilityConfig,
 } from '@manifest-network/manifest-mcp-fred';
 // Only the factory on ROOT — `fredActions` is the low-level client-mixin builder (off the §9 narrative);
 // a consumer composing the SDK uses `createFredClient`. (It remains available from the fred package.)

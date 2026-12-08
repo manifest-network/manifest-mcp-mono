@@ -12,10 +12,6 @@ import { ProviderApiError } from './provider.js';
  */
 const PROVIDER_ERROR_REASON = /^[a-z][a-z0-9_]{0,63}$/;
 
-/** Fred's refusal of a keyless restart/update since PR #240 (`internal/api/handlers.go`). */
-const IDEMPOTENCY_KEY_REQUIRED =
-  'Idempotency-Key header must occur exactly once';
-
 /**
  * Fred's refusal of a billing-only lease's payload since PR #268 (`internal/api/payload.go`),
  * which released Fred v0.13.1 and v0.13.2 send without a `reason`.
@@ -80,16 +76,6 @@ export function providerErrorReason(error: unknown): string | undefined {
 export function isBackendStorageLost(error: unknown): boolean {
   const body = fredErrorBody(error);
   return body?.status === 410 && body.reason === 'backend_storage_lost';
-}
-
-/**
- * True when a PR #240 or newer provider refused a restart/update because the
- * request omitted `Idempotency-Key`. Fred refuses it before recording the
- * command, so the command did not run.
- */
-export function isIdempotencyKeyRequired(error: unknown): boolean {
-  const body = fredErrorBody(error);
-  return body?.status === 400 && body.error === IDEMPOTENCY_KEY_REQUIRED;
 }
 
 /**

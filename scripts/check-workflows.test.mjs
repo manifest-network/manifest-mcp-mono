@@ -318,18 +318,42 @@ test('wiring: both live workflows install supported Docker and manage the native
     const job = readWorkflow(filename).jobs[jobName];
     assert.equal(job['runs-on'], 'ubuntu-24.04');
     assert(job['timeout-minutes'] >= 45);
-    assert.deepEqual(job.strategy.matrix.fred, ['v0.13', 'pr240']);
+    assert.deepEqual(job.strategy.matrix.stack, ['production', 'next']);
     assert.equal(job.strategy['fail-fast'], false);
     assert.equal(job['continue-on-error'], undefined);
-    assert.equal(job.env.FRED_COMPATIBILITY, `\${{ matrix.fred }}`);
-    assert.equal(job.env.MANIFEST_FRED_COMPATIBILITY, `\${{ matrix.fred }}`);
-    const legacy = job.steps.find(
-      (step) => step.name === 'Checkout Fred v0.13.0 separately',
+    assert.deepEqual(job.env, { E2E_STACK: `\${{ matrix.stack }}` });
+    // The production stack's sources: the commits devnet.sh requires, checked
+    // out before the images are built and only for that stack.
+    const launcher = readFileSync(
+      new URL('../e2e/scripts/devnet.sh', import.meta.url),
+      'utf8',
     );
-    assert.equal(legacy.if, "matrix.fred == 'v0.13'");
-    assert.equal(legacy.with.repository, 'manifest-network/fred');
-    assert.equal(legacy.with.ref, '8f0cbd9431b482732d60d81fb59f94a37cd06486');
-    assert.equal(legacy.with.path, 'e2e/.fred-v013');
+    const imageBuild = job.steps.findIndex(
+      (step) => step.name === 'Build Docker images',
+    );
+    for (const [name, repository, source] of [
+      ['Checkout production Fred v0.14.3', 'manifest-network/fred', 'fred'],
+      [
+        'Checkout production manifest-ledger v2.4.0',
+        'manifest-network/manifest-ledger',
+        'manifest-ledger',
+      ],
+    ]) {
+      const index = job.steps.findIndex((step) => step.name === name);
+      assert.ok(index >= 0 && index < imageBuild, `${filename}: ${name}`);
+      const step = job.steps[index];
+      assert.equal(step.if, "matrix.stack == 'production'");
+      assert.equal(step.with.repository, repository);
+      assert.equal(step.with.path, `e2e/.production/${source}`);
+      assert.equal(step.with['persist-credentials'], false);
+      assert.match(step.with.ref, /^[0-9a-f]{40}$/);
+      assert.ok(
+        launcher.includes(
+          `require_production_source ${source} ${step.with.ref}\n`,
+        ),
+        `${filename}: ${name} must check out the commit devnet.sh requires`,
+      );
+    }
     assert.equal(
       job.steps.find((step) => step.name === 'Build Docker images').run,
       'bash e2e/scripts/devnet.sh build',
@@ -345,7 +369,7 @@ test('wiring: both live workflows install supported Docker and manage the native
     assert.match(
       job.steps.find((step) => step.name === 'Upload logs on failure').with
         .name,
-      /\$\{\{ matrix\.fred \}\}/,
+      /\$\{\{ matrix\.stack \}\}/,
     );
     const install = job.steps.findIndex(
       (step) => step.run === 'bash e2e/scripts/setup_ci_docker.sh',

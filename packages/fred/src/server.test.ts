@@ -113,18 +113,13 @@ import {
   makeMockQueryClient,
   makeMockWallet,
 } from '@manifest-network/manifest-mcp-core/__test-utils__/mocks.js';
-import {
-  BACKEND_STORAGE_LOST,
-  KEY_REQUIRED,
-} from './__test-utils__/fred-error-bodies.js';
-import type { FredCompatibilityConfig } from './compatibility.js';
+import { BACKEND_STORAGE_LOST } from './__test-utils__/fred-error-bodies.js';
 import {
   getLeaseProvision,
   getLeaseReleases,
   restoreLease,
 } from './http/fred.js';
 import { ProviderApiError } from './http/provider.js';
-import { maintenanceRequestError } from './maintenance-error.js';
 import { FredMCPServer } from './server/index.js';
 import { appStatus } from './tools/appStatus.js';
 import { browseCatalog } from './tools/browseCatalog.js';
@@ -1375,8 +1370,8 @@ describe('FredMCPServer', () => {
       // Fred PR #252 decides a close from terminal_budget, but a Fred v0.13
       // provider still closes a failed ACTIVE lease once fail_count reaches its
       // reprovision limit (3 by default) and sends no terminal_budget. Telling
-      // the model that fail_count "never decides a close" was wrong for every
-      // v0.13 provider mono supports by default.
+      // the model that fail_count "never decides a close" is wrong for a
+      // provider that sends no terminal_budget.
       const server = new FredMCPServer({
         config: makeMockConfig(),
         walletProvider: makeMockWallet(),
@@ -2313,7 +2308,6 @@ describe('restart_app / update_app call shape (ENG-488, ENG-666)', () => {
     return new FredMCPServer({
       config: makeMockConfig(),
       walletProvider: makeMockWallet({ signArbitrary: true }),
-      fredCompatibility: 'pr240',
     });
   }
 
@@ -2404,141 +2398,57 @@ describe('restart_app / update_app call shape (ENG-488, ENG-666)', () => {
   });
 });
 
-describe('MCP Fred compatibility wiring', () => {
+describe('MANIFEST_FRED_COMPATIBILITY startup check wiring', () => {
   afterEach(() => vi.unstubAllEnvs());
 
-  function server(fredCompatibility?: FredCompatibilityConfig) {
+  function server() {
     return new FredMCPServer({
       config: makeMockConfig(),
       walletProvider: makeMockWallet({ signArbitrary: true }),
-      fredCompatibility,
     });
   }
 
-  it.each(['restart_app', 'update_app'] as const)(
-    '%s accepts legacy success without a command key',
-    async (tool) => {
-      vi.stubEnv('MANIFEST_FRED_COMPATIBILITY', undefined);
-      const mock = tool === 'restart_app' ? mockRestartApp : mockUpdateApp;
-      mock.mockResolvedValueOnce({
+  it.each(['pr240', '{"https://provider.example/":"pr240"}'])(
+    'starts and serves restart_app when the variable still selects the current contract: %s',
+    async (value) => {
+      vi.stubEnv('MANIFEST_FRED_COMPATIBILITY', value);
+      const result = await callTool(server(), 'restart_app', {
         lease_uuid: LEASE_UUID,
-        status: 'accepted',
       });
-      const result = await callTool(server(), tool, {
-        lease_uuid: LEASE_UUID,
-        ...(tool === 'update_app' && { manifest: '{"image":"nginx"}' }),
-      });
-      expect(mock.mock.lastCall?.[0].fredCompatibility).toBe('v0.13');
       expect(result.isError).not.toBe(true);
-      expect(result.structuredContent).not.toHaveProperty('idempotency_key');
+      // The value is ignored: nothing derived from it reaches the tool ctx.
+      expect(mockRestartApp.mock.lastCall?.[0]).not.toHaveProperty(
+        'fredCompatibility',
+      );
     },
   );
 
-  it('forwards environment URL maps and honors an explicit constructor override', async () => {
-    vi.stubEnv(
-      'MANIFEST_FRED_COMPATIBILITY',
-      '{"https://provider.example/":"pr240"}',
-    );
-    await callTool(server(), 'restart_app', { lease_uuid: LEASE_UUID });
-    expect(mockRestartApp.mock.lastCall?.[0].fredCompatibility).toEqual({
-      'https://provider.example': 'pr240',
+  it.each(['v0.13', '{"https://provider.example/":"v0.13"}', 'latest'])(
+    'refuses %s before creating chain clients',
+    (value) => {
+      vi.stubEnv('MANIFEST_FRED_COMPATIBILITY', value);
+      expect(() => server()).toThrow(
+        expect.objectContaining({
+          code: ManifestMCPErrorCode.INVALID_CONFIG,
+          message: expect.stringContaining('Fred v0.13 support was removed'),
+        }),
+      );
+      expect(CosmosClientManager.getInstance).not.toHaveBeenCalled();
+    },
+  );
+
+  it('build_manifest_preview applies the one rule set and names no policy', async () => {
+    const result = await callTool(server(), 'build_manifest_preview', {
+      image: 'nginx',
+      port: 80,
+      labels: { 'com.docker.compose.project': 'tenant' },
     });
-    await callTool(server('v0.13'), 'restart_app', { lease_uuid: LEASE_UUID });
-    expect(mockRestartApp.mock.lastCall?.[0].fredCompatibility).toBe('v0.13');
-  });
-
-  it('fails invalid environment configuration before creating chain clients', () => {
-    vi.stubEnv('MANIFEST_FRED_COMPATIBILITY', 'latest');
-    expect(() => server()).toThrow('MANIFEST_FRED_COMPATIBILITY');
-    expect(CosmosClientManager.getInstance).not.toHaveBeenCalled();
-  });
-
-  it.each(['restart_app', 'update_app'] as const)(
-    '%s serializes legacy reconciliation details without a key',
-    async (tool) => {
-      const mock = tool === 'restart_app' ? mockRestartApp : mockUpdateApp;
-      mock.mockRejectedValueOnce(
-        maintenanceRequestError(
-          new ProviderApiError(409, 'busy'),
-          LEASE_UUID,
-          undefined,
-          tool === 'restart_app' ? 'restart' : 'update',
-        ),
-      );
-      const result = await callTool(server('v0.13'), tool, {
-        lease_uuid: LEASE_UUID,
-        ...(tool === 'update_app' && { manifest: '{"image":"nginx"}' }),
-      });
-      expect(result.isError).toBe(true);
-      const error = JSON.parse(result.content[0]!.text);
-      expect(error).toMatchObject({
-        code: 'MAINTENANCE_REQUEST_FAILED',
-        details: { provider_status: 409, outcome: 'unknown' },
-      });
-      expect(error.details).not.toHaveProperty('idempotency_key');
-      expect(error.message).toContain('does not support command deduplication');
-    },
-  );
-
-  it.each(['restart_app', 'update_app'] as const)(
-    '%s explains a PR #240 provider refusing the keyless legacy command',
-    async (tool) => {
-      const mock = tool === 'restart_app' ? mockRestartApp : mockUpdateApp;
-      mock.mockRejectedValueOnce(
-        maintenanceRequestError(
-          new ProviderApiError(KEY_REQUIRED.status, KEY_REQUIRED.text, {
-            kind: 'http',
-          }),
-          LEASE_UUID,
-          undefined,
-          tool === 'restart_app' ? 'restart' : 'update',
-        ),
-      );
-      const result = await callTool(server('v0.13'), tool, {
-        lease_uuid: LEASE_UUID,
-        ...(tool === 'update_app' && { manifest: '{"image":"nginx"}' }),
-      });
-      expect(result.isError).toBe(true);
-      const error = JSON.parse(result.content[0]!.text);
-      expect(error).toMatchObject({
-        code: 'MAINTENANCE_REQUEST_FAILED',
-        details: { provider_status: 400, outcome: 'unknown' },
-      });
-      expect(error.message).toContain('The command did not run');
-      expect(error.message).not.toContain('may or may not');
-      expect(error.details.next_step).toContain('MANIFEST_FRED_COMPATIBILITY');
-    },
-  );
-
-  it.each(['v0.13', 'pr240'] as const)(
-    'uses global %s validation for manifest previews',
-    async (mode) => {
-      const result = await callTool(server(mode), 'build_manifest_preview', {
-        image: 'nginx',
-        port: 80,
-        labels: { 'com.docker.compose.project': 'legacy' },
-      });
-      expect(result.isError).not.toBe(true);
-      expect(result.structuredContent).toMatchObject({
-        validation: { valid: mode === 'v0.13', fred_compatibility: mode },
-      });
-    },
-  );
-
-  it('identifies the provisional legacy policy when preview has no selected provider', async () => {
-    const result = await callTool(
-      server({ 'https://upgraded.example': 'pr240' }),
-      'build_manifest_preview',
-      {
-        image: 'nginx',
-        port: 80,
-        labels: { 'com.docker.compose.project': 'legacy' },
-      },
-    );
     expect(result.isError).not.toBe(true);
-    expect(result.structuredContent).toMatchObject({
-      validation: { valid: true, fred_compatibility: 'v0.13' },
-    });
+    const { validation } = result.structuredContent as {
+      validation: Record<string, unknown>;
+    };
+    expect(validation.valid).toBe(false);
+    expect(Object.keys(validation).sort()).toEqual(['errors', 'valid']);
   });
 });
 

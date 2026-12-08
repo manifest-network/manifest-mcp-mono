@@ -10,23 +10,27 @@ update_test_genesis () {
 
 SHARED_DIR=${SHARED_DIR:-/shared}
 
-# The consensus version of every manifest-ledger module (x/) this devnet's chain
-# data is written at. Restarting the devnet starts the pinned binary on the
-# existing chain data and never runs a scheduled upgrade, so a store migration
-# never runs here: billing 2 -> 3 (manifest-ledger v2.5.0) creates the
-# settlement streams, and without it an ACTIVE lease has no stream, a provider
-# withdrawal leaves its earnings out and its close pays nothing. Chain data at
-# another version is therefore refused, never reopened. Change this with any
-# ledger pin that raises a module's ConsensusVersion; `npm run check:e2e-env`
-# compares it with submodules/manifest-ledger.
-CHAIN_STATE_VERSION='billing-3,manifest-1,sku-1'
+# A devnet's chain data belongs to the stack and ledger version that wrote it.
+# Restarting the devnet starts this image's binary on the existing chain data
+# and never runs a scheduled upgrade, so a store migration never runs here:
+# billing 2 -> 3 (manifest-ledger v2.5.0) creates the settlement streams, and
+# without it an ACTIVE lease has no stream, a provider withdrawal leaves its
+# earnings out and its close pays nothing. The image records the consensus
+# version of every ledger module (x/) it was built from; chain data written by
+# the other stack or at other versions is refused, never reopened.
+CHAIN_STATE_VERSION_FILE=${CHAIN_STATE_VERSION_FILE:-/usr/local/share/chain-state-version}
+if [ -z "${DEVNET_STACK:-}" ] || [ ! -s "$CHAIN_STATE_VERSION_FILE" ]; then
+    echo 'ERROR: this chain image or its Compose service predates the chain state record; rebuild and start with e2e/scripts/devnet.sh.' >&2
+    exit 1
+fi
+CHAIN_STATE_VERSION="$DEVNET_STACK $(cat "$CHAIN_STATE_VERSION_FILE")"
 CHAIN_STATE_MARKER="$HOME_DIR/devnet-chain-state-version"
 
 # Check if chain is already initialized
 if [ -f "$HOME_DIR/config/genesis.json" ]; then
     FOUND_CHAIN_STATE_VERSION=$(cat "$CHAIN_STATE_MARKER" 2>/dev/null || true)
     if [ "$FOUND_CHAIN_STATE_VERSION" != "$CHAIN_STATE_VERSION" ]; then
-        echo "ERROR: chain state version '${FOUND_CHAIN_STATE_VERSION:-missing}' does not match required '$CHAIN_STATE_VERSION'; this devnet's chain data was written under an older manifest-ledger pin or never finished initializing, and the devnet runs no upgrade migration. Recreate the disposable devnet and XFS image together (docs/e2e-setup.md)." >&2
+        echo "ERROR: chain state '${FOUND_CHAIN_STATE_VERSION:-missing}' does not match required '$CHAIN_STATE_VERSION'; this devnet's chain data was written by the other stack or another manifest-ledger version, or never finished initializing, and the devnet runs no upgrade migration. Recreate the disposable devnet and XFS image together (docs/e2e-setup.md)." >&2
         exit 1
     fi
 

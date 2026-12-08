@@ -19,14 +19,22 @@ with no prior `overlay2` state. The installer prints the storage driver and fail
 if it is not classic `overlay2`. It is restricted to GitHub Actions; local setup
 uses the Docker installation you manage (see [Image admission](#image-admission)).
 
-Both workflows test Fred v0.13.0 (`8f0cbd9431b482732d60d81fb59f94a37cd06486`)
-and PR #240 in separate jobs. Each deploys through the SDK, checks actual HTTP
-CORS preflight responses for its maintenance headers, runs maintenance and retained
-volume restore, and restarts with persistent state. Command-key replay and conflict
-assertions run only on PR #240. The preflight check uses Node HTTP requests; it
-does not launch a browser.
+Both workflows run two stacks in separate jobs:
 
-Fred PR #240 supports the backend container image only for stateless development.
+| Stack | Fred | manifest-ledger | Billing settles |
+|---|---|---|---|
+| `production` | v0.14.3 (`d121e2635c670ed981720b7fccbc24d4c433ef69`) | v2.4.0 (`43e2e1abd00bf7a6b1c18c447f708cddbb61d3a8`) | per lease |
+| `next` | the `submodules/fred` pin (`main`) | the `submodules/manifest-ledger` pin (v2.5.0) | per stream |
+
+`production` is what the Manifest networks run; `next` is what they will run.
+Each job deploys through the SDK, checks actual HTTP CORS preflight responses for
+its maintenance headers, runs maintenance with command-key replay and retained
+volume restore, and restarts with persistent state. The preflight check uses Node
+HTTP requests; it does not launch a browser. The full suite's billing lifecycle
+test follows the stack's settlement model (`e2e/helpers/stack.ts`). Fred v0.13 is
+no longer tested: its devnet, Compose file and image were removed.
+
+Fred supports the backend container image only for stateless development.
 Do not run the stateful backend or its initializer in containers with a writable
 bind of the XFS root: Fred correctly sees those mounts as potential writers to
 every tenant volume and refuses a fresh launch. Providerd and the chain remain
@@ -83,37 +91,52 @@ or permission fails with setup guidance. Passing preflight cannot guarantee imag
 builds, registry availability, or chain/provider health. Use
 `bash e2e/scripts/devnet.sh logs` to collect Compose and native backend logs.
 
-The local launcher and E2E tests default to `FRED_COMPATIBILITY=pr240` and explicitly
-configure the clients for that devnet. The public SDK and MCP servers default to
-`v0.13`. To test the legacy provider, first perform the complete disposable storage
-reset below, then clone its source separately:
+### Stacks
+
+The local launcher and the E2E tests select the stack with `E2E_STACK`, which
+defaults to `next`: the submodules alone are enough for it. To run the
+`production` stack, first perform the complete disposable storage reset below,
+then clone its two sources separately:
 
 ```bash
-git clone git@github.com:manifest-network/fred.git e2e/.fred-v013
-git -C e2e/.fred-v013 checkout --detach 8f0cbd9431b482732d60d81fb59f94a37cd06486
-export FRED_COMPATIBILITY=v0.13
-export MANIFEST_FRED_COMPATIBILITY=v0.13
+git clone git@github.com:manifest-network/fred.git e2e/.production/fred
+git -C e2e/.production/fred checkout --detach d121e2635c670ed981720b7fccbc24d4c433ef69
+git clone https://github.com/manifest-network/manifest-ledger.git e2e/.production/manifest-ledger
+git -C e2e/.production/manifest-ledger checkout --detach 43e2e1abd00bf7a6b1c18c447f708cddbb61d3a8
+export E2E_STACK=production
 bash e2e/scripts/devnet.sh build
 bash e2e/scripts/devnet.sh up
 npm run test:e2e
 ```
 
-This ignored checkout leaves `submodules/fred` and the manifest schema provenance
-at PR #240. Legacy mode uses Go 1.26.6 and the v0.13 container backend, with its own
-Compose project and named volumes. Modern mode uses Go 1.26.11 and the native backend.
-The modes share fixed ports and the dedicated XFS root, so they cannot run together.
-Changing modes requires removing the current mode's named volumes **and recreating
-the matching XFS image**; neither mode may reuse the other's storage. Keep the same
-`FRED_COMPATIBILITY` value for build, up, tests, down, and logs.
+These ignored checkouts leave both submodules, and the manifest schema
+provenance, on what comes next. `devnet.sh build` refuses a checkout that is
+missing, at another commit or modified. The `production` stack adds
+`e2e/docker-compose.production.yml`, which changes only the build sources, the
+image tags (`mcp-e2e-chain:production`, `mcp-e2e-fred:production`) and the stack
+name; both stacks build with the same Dockerfiles and Go 1.26.11 and use the
+native backend. Move the production pins when the networks upgrade: the two
+commits appear in `devnet.sh`, in both E2E workflows and in this document, and
+`check:workflows` fails if the workflows and the launcher disagree.
 
-The launcher's named-volume guards are supplemented by Fred's storage checks.
-If legacy named volumes were removed but managed tenant or retained data remains
-on XFS, PR240's `--initialize-storage-identity new` refuses the nonempty managed
+The stacks share the Compose project, named volumes, fixed ports and the
+dedicated XFS root, so they cannot run together, and **a devnet belongs to the
+stack that created it**. Changing stacks requires the complete reset: removing
+the named volumes **and recreating the matching XFS image**. Keep the same
+`E2E_STACK` value for build, up, tests, down, and logs. The `chain` service
+enforces this (see the chain's version boundary below).
+
+A machine that still holds volumes of the removed Fred v0.13 devnet
+(`mcp-e2e-v013-*`) is refused by the launcher: that devnet wrote the same XFS
+root without a storage identity. Remove those volumes and recreate the XFS image.
+The launcher's named-volume guard is supplemented by Fred's storage checks.
+If named volumes were removed but managed tenant or retained data remains
+on XFS, Fred's `--initialize-storage-identity new` refuses the nonempty managed
 volume inventory before publishing new authority. Initialization failure stops
 the launcher before backend or provider startup; removing named volumes alone
-does not make a cross-version reset valid.
+does not make a reset valid.
 
-In PR240 mode, the launcher initializes Fred in order: billing/configuration containers, native
+The launcher initializes Fred in order: billing/configuration containers, native
 backend storage identity, native backend startup, placement authority, then
 providerd. It extracts the static backend executable from the built Fred image
 and starts the dedicated `manifest-mcp-e2e-backend` systemd unit. The placement
@@ -142,7 +165,7 @@ backend finished every volume deletion: with the backend stopped,
 refuses to start on a v0.14 delete stage and leaves it untouched. It deletes a
 volume by renaming it to a tombstone that Fred v0.14 refuses in turn, so do not
 move this storage back to an older pin. When in doubt, reset the devnet.
-PR240 configuration bootstrap `4` adds image admission. A devnet initialized
+Configuration bootstrap `4` adds image admission. A devnet initialized
 with an earlier Fred pin stops at the `init` service with
 `Fred bootstrap version '3' does not match required '4'`. Its generated backend
 configuration lacks the limits below. Once the new backend admits an image, its
@@ -152,20 +175,23 @@ image import in flight can also refuse to start after a later re-pin ("legacy
 image import allocation lacks complete metadata accounting"); reset it the same
 way.
 
-The chain has a version boundary of its own. The devnet starts the pinned
+The chain has a version boundary of its own. The devnet starts the stack's
 `manifestd` on whatever chain data `mcp-e2e-chain-data` holds and never runs a
 scheduled upgrade, so no store migration runs. manifest-ledger v2.5.0 moves
 x/billing to consensus version 3, whose migration creates the settlement
-streams: chain data written under the earlier v2.3.1 pin would have ACTIVE
-leases without a stream, which a provider withdrawal skips and whose close pays
-nothing. `init_chain.sh` therefore records the module consensus versions in new
-chain data (`billing-3,manifest-1,sku-1`) and refuses chain data that carries
-another record or none: the `chain` service stops with
-`chain state version 'missing' does not match required '...'`. Every devnet
-created before this guard is refused that way, as is one whose first
-initialization was interrupted. Perform the complete reset. `npm run
-check:e2e-env` fails when a ledger pin raises a consensus version and the
-script's `CHAIN_STATE_VERSION` has not followed.
+streams: chain data written by v2.4.0 or earlier would have ACTIVE leases
+without a stream, which a provider withdrawal skips and whose close pays
+nothing. The chain image therefore records, when it is built, the consensus
+version of every `x/` module in its source (`billing-3,manifest-1,sku-1` for
+v2.5.0, `billing-2,manifest-1,sku-1` for v2.4.0). `init_chain.sh` writes the
+stack name and that record into new chain data, and refuses chain data that
+carries another record or none: the `chain` service stops with
+`chain state 'missing' does not match required 'next billing-3,manifest-1,sku-1'`
+(read it with `bash e2e/scripts/devnet.sh logs`). A devnet of the other stack,
+one created on an earlier ledger pin, one created before this guard and one whose
+first initialization was interrupted are all refused that way. Perform the
+complete reset. Nothing has to be updated with a ledger pin: the record is
+derived from the source the binary is built from.
 
 ## Image admission
 
@@ -175,7 +201,7 @@ come from the native backend process over HTTPS, using the host CA roots and the
 proxy environment of the backend's systemd unit (the systemd manager's
 environment; `devnet.sh` does not forward a shell's `HTTPS_PROXY`/`NO_PROXY`).
 Docker daemon mirrors and `certs.d` do not apply. The generated
-PR240 configuration limits new images to `image_max_size_mb: 1024`. It keeps an
+The configuration limits new images to `image_max_size_mb: 1024`. It keeps an
 `image_disk_min_free_mb: 256` free-space floor instead of Fred's 10 GiB and
 2 GiB defaults, because the 2 GiB XFS image can never have 2 GiB free. Values
 are MiB, and zero selects Fred's default.

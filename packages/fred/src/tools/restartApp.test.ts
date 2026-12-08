@@ -22,6 +22,7 @@ import { restartApp } from './restartApp.js';
 const LEASE_UUID = '550e8400-e29b-41d4-a716-446655440000';
 const PROVIDER_URL = 'https://provider.example.com';
 const ADDR = 'manifest1abc';
+const KEY = '77228fd4-4149-4981-83a8-21b4f6a2f681';
 
 const READY = { state: 'LEASE_STATE_ACTIVE', provision_status: 'ready' };
 const PENDING = { state: 'LEASE_STATE_PENDING' };
@@ -88,9 +89,13 @@ describe('restartApp', () => {
     expect(wire.calls[0]?.init.method).toBe('POST');
     const headers = wire.calls[0]?.init.headers as Record<string, string>;
     expect(headers.Authorization).toBe('Bearer auth-token');
-    expect(headers).not.toHaveProperty('Idempotency-Key');
+    // No caller key: one is generated, sent, and returned for an exact retry.
+    expect(headers['Idempotency-Key']).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
     expect(result).toEqual({
       lease_uuid: LEASE_UUID,
+      idempotency_key: headers['Idempotency-Key'],
       status: 'restarting',
       ready: {
         state: LeaseState.LEASE_STATE_ACTIVE,
@@ -103,13 +108,14 @@ describe('restartApp', () => {
     const result = await restartApp(
       makeCtx(activeQc()),
       { address: ADDR, leaseUuid: LEASE_UUID },
-      { pollOptions: false },
+      { pollOptions: false, idempotencyKey: KEY },
     );
 
     // `/status` IS routed, so this counts requests rather than relying on a refusal.
     expect(urls()).toEqual(['restart']);
     expect(result).toEqual({
       lease_uuid: LEASE_UUID,
+      idempotency_key: KEY,
       status: 'restarting',
     });
   });

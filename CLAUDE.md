@@ -47,7 +47,7 @@ npm run check:type-tests   # root type-test harness: known-bad probe must fail +
 
 # E2E setup (first prepare Linux/XFS project quotas: docs/e2e-setup.md)
 npm run check:e2e-env
-docker compose -f e2e/docker-compose.yml build
+bash e2e/scripts/devnet.sh build
 bash e2e/scripts/devnet.sh up
 npm run test:e2e
 # Preserve the authority journals and XFS identity together for the next startup.
@@ -66,7 +66,14 @@ e2e. It is currently Fred `main` at `d9614e3` (PR #387), 70 commits after the `v
 `v0.14.1` is `aa138cf`, and `v0.14.0` and `v0.14.0-rc.1` are both `5f3341e`). The devnet chain is
 built the same way from `submodules/manifest-ledger`, pinned to the `v2.5.0` tag (`c43b630`), which
 settles billing per stream; `e2e/docker/manifest-ledger/Dockerfile` pins the Go patch that tag's
-`go.mod` names, so move both together. Run
+`go.mod` names, so move both together. The submodules are the e2e `next` stack. CI also runs a
+`production` stack (`E2E_STACK=production`, `e2e/docker-compose.production.yml`) built from what
+the Manifest networks run, Fred `v0.14.3` (`d121e26`) and manifest-ledger `v2.4.0` (`43e2e1a`, which
+settles per lease), from separate checkouts under `e2e/.production`; those two commits live in
+`e2e/scripts/devnet.sh` and both E2E workflows, and move when the networks upgrade. A devnet
+belongs to the stack and ledger version that created it: the chain image records its modules'
+consensus versions at build time and `init_chain.sh` refuses other chain data, because the devnet
+runs no upgrade migration. Run
 `git submodule update --init --recursive` in a fresh worktree and after pulling a gitlink change: a
 stale on-disk checkout silently makes e2e build a different Fred than the one recorded.
 Fred's deployment-manifest contract is vendored under `packages/fred/schema/` from that same
@@ -114,7 +121,7 @@ Five MCP servers bridging AI assistants to Cosmos SDK blockchains (Manifest Netw
 
 `ManifestMCPError` with `ManifestMCPErrorCode` enum. MCP error responses use a bounded projection: at most 8,000 serialized characters, with strings capped at 2,000 code points, sensitive fields redacted, control characters neutralized and recovery identifiers/outcome flags prioritized. `truncated: true` marks omissions. The original SDK error is unchanged; local diagnostics use `sanitizeForLogging()` without truncating the message. Key matching is **normalization-based**, not exact: `isSensitiveKey` (core, on the barrel) lowercases the key and strips `_`/`-`, then checks it exactly against `SENSITIVE_FIELDS` and as a substring against `SENSITIVE_KEY_STEMS` — so `auth_token`, `authToken`, `AUTH_TOKEN` and `auth-token` are one entry, and compounds like `DB_PASSWORD` / `walletPassword` / `X-Auth-Token` match without being enumerated (the Rails `filter_parameters` idiom). Before ENG-747 the lookup was exact-on-lowercased-key against a snake_case-only set, so **every camelCase spelling leaked**. `isSensitiveKey` is the single policy for both redactors: core's `sanitizeForLogging` returns a copy with redacted values, agent-core's `stripDenylist` (`internals/secret-denylist.ts`) drops the key — they were two lists that drifted, which is what ENG-747/ENG-271(b) were. Bare `key` and `token` are deliberately excluded and are **not** stems: they are Cosmos domain nouns, and a stem would redact `pub_key` (a *public* key), `next_key`, `gas_token` and `token_id`. Add a compound name, not a bare one. Retry logic (`retry.ts`) classifies errors as transient vs permanent -- only transient errors (connection, 5xx, 429, and numeric HTTP 408 on `QUERY_FAILED` read errors) are retried. gRPC verdicts take precedence over HTTP status; HTTP-only 425 remains terminal because supported transports do not guarantee replay without TLS early data. The 408 allowance uses the existing retry budget and does not broaden identity-preflight HTTP prose or other error categories. Verified per-attempt identity/faucet-status deadlines carry `details.transportCode: "ETIMEDOUT"` on `RPC_CONNECTION_FAILED`/`QUERY_FAILED`; raw native aborts/timeouts do not establish ownership. Permanent error/status verdicts, partial outcomes and submitted transactions anywhere in the cause chain veto retry. Transient statuses cannot override an unowned native abort. `RetryOptions.signal` stops later attempts and backoff; pass the same overall signal to the operation to cancel in-flight work, and never mark caller cancellation or mutating requests as transport-owned read deadlines. **Do not nest `withRetry`:** connect-retry is owned by `CosmosClientManager` (`getQueryClient`/`getSigningClient` retry internally, and the RPC branch builds five namespace clients per attempt), so call-site ladders in `cosmos.ts`/`tools/executeTx.ts` acquire the client *outside* the ladder and wrap only the query/broadcast leg — nesting multiplied a dead-RPC query to 4 x 4 x 5 = 77 connects / ~35s (ENG-679).
 
-Fred clients and MCP servers default to v0.13 compatibility. Legacy restart/update omit `Idempotency-Key`, have no command deduplication, and never automatically replay an uncertain request. Configure confirmed PR240 providers using `fredCompatibility` (global mode or provider URL map) or MCP's `MANIFEST_FRED_COMPATIBILITY`; `pr240` is the mode for Fred v0.14, the first release with PR #240's contract. Fred after v0.14.3 removed the operator list that let a v0.14 provider accept keyless commands (Fred PR #312), so restart and update work against it only in `pr240` mode. In PR240 mode, errors carry a durable `idempotency_key`: preserve it with the exact command when deliberately retrying and mint fresh authentication for each attempt. A timeout or 503 can leave admitted work pending; invoking the tool without its original key creates another command. In either mode inspect `app_status` and `app_releases` to reconcile an uncertain outcome.
+Fred clients and MCP servers speak one provider contract, Fred v0.14's (the first release with Fred PR #240): Fred v0.13 support and its mode selector (`fredCompatibility`, the `FredCompatibility*` types) were removed once every production provider ran v0.14.3. Restart and update always send an `Idempotency-Key`, generated when the caller gives none, because Fred refuses a keyless command (the operator list that let a v0.14 provider accept one went away in Fred PR #312); manifest validation always applies the v0.14 rules. Results and errors carry the durable `idempotency_key`: preserve it with the exact command when deliberately retrying and mint fresh authentication for each attempt. No maintenance POST is replayed automatically. A timeout or 503 can leave admitted work pending; invoking the tool without its original key creates another command. Inspect `app_status` and `app_releases` to reconcile an uncertain outcome. `MANIFEST_FRED_COMPATIBILITY` survives only as a startup check (`assertFredCompatibilityEnvUnused`, fred `compatibility.ts`, run by the fred and agent servers): unset, `pr240`, or a JSON provider map of only `pr240` is accepted and ignored, and anything else fails with `INVALID_CONFIG`, so an operator who configured v0.13 for a provider is told instead of silently getting the other protocol.
 
 ### Tool annotations and `_meta.manifest`
 
@@ -166,7 +173,7 @@ Both are advisory hints, not enforcement. The plugin's `PreToolUse` hook regex i
 | `COSMOS_MNEMONIC` | No | -- |
 | `MANIFEST_FAUCET_URL` | No | -- |
 | `MANIFEST_CONVERTER_ADDRESS` | Required for cosmwasm server | -- |
-| `MANIFEST_FRED_COMPATIBILITY` | No (fred and agent servers) | `v0.13` (accepts `v0.13` for Fred v0.13.x, `pr240` for Fred v0.14, or a JSON provider API URL map; unlisted providers use `v0.13`; an explicit server constructor `fredCompatibility` option takes precedence) |
+| `MANIFEST_FRED_COMPATIBILITY` | No (fred and agent servers) | -- (removed selector; leave unset. `pr240`, or a JSON provider API URL map whose values are all `pr240`, is accepted and ignored; any other value, including `v0.13`, fails startup with `INVALID_CONFIG`) |
 | `MANIFEST_AGENT_DATA_DIR` | No (agent server) | -- |
 | `MANIFEST_CHAIN_DATA_FILE` | No (agent server) | -- |
 | `MANIFEST_AGENT_FETCH_GUARDED` | No (agent server) | `1` (default ON; accepts `1`/`true`/`yes`/`on` and `0`/`false`/`no`/`off`, case-insensitive) |

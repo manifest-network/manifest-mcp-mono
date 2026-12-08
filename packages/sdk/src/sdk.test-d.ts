@@ -24,8 +24,6 @@ import {
   createMaintenanceIdempotencyKey,
   createProviderAuth,
   type DeployCallOptions,
-  type FredCompatibility as DeployFredCompatibility,
-  type FredCompatibilityConfig as DeployFredCompatibilityConfig,
   type DeployResult,
   LeaseReadinessUnconfirmedError,
   type LifecycleCallOptions,
@@ -75,8 +73,6 @@ import {
   createManifestClient,
   createManifestReadClient,
   type FredClient,
-  type FredCompatibility,
-  type FredCompatibilityConfig,
   type FullClientOptions,
   isRetryableError,
   isSkuAmbiguousError,
@@ -100,45 +96,37 @@ import type {
 } from './orchestration.js';
 
 describe('SDK factory return types (re-emitted; codegen-passthrough tripwire)', () => {
-  it('exposes per-provider Fred compatibility through both public entrypoints', () => {
-    expectTypeOf<FredCompatibility>().toEqualTypeOf<'v0.13' | 'pr240'>();
-    expectTypeOf<FredCompatibility>().toEqualTypeOf<DeployFredCompatibility>();
-    expectTypeOf<FredCompatibilityConfig>().toEqualTypeOf<
-      FredCompatibility | Readonly<Record<string, FredCompatibility>>
-    >();
-    expectTypeOf<FredCompatibilityConfig>().toEqualTypeOf<DeployFredCompatibilityConfig>();
-    expectTypeOf<CreateFredClientOptions['fredCompatibility']>().toEqualTypeOf<
-      FredCompatibilityConfig | undefined
-    >();
-    expectTypeOf<
-      Parameters<typeof createFredClient>[0]['fredCompatibility']
-    >().toEqualTypeOf<FredCompatibilityConfig | undefined>();
-    expectTypeOf<FredAuthCtx['fredCompatibility']>().toEqualTypeOf<
-      FredCompatibilityConfig | undefined
-    >();
-    expectTypeOf<DeployCallOptions['fredCompatibility']>().toEqualTypeOf<
-      FredCompatibility | undefined
-    >();
-    expectTypeOf<LifecycleCallOptions['fredCompatibility']>().toEqualTypeOf<
-      FredCompatibility | undefined
-    >();
-    expectTypeOf<AgentCoreRuntime['fredCompatibility']>().toEqualTypeOf<
-      FredCompatibilityConfig | undefined
-    >();
-    expectTypeOf<
-      OrchestrationDeployAppOptions['fredCompatibility']
-    >().toEqualTypeOf<FredCompatibilityConfig | undefined>();
+  // Fred v0.13 support was removed: one provider contract, so no option, ctx
+  // field, call parameter or result field selects or names a mode.
+  it('has no Fred compatibility selector on any public option, ctx, call or result', () => {
+    expectTypeOf<CreateFredClientOptions>().not.toHaveProperty(
+      'fredCompatibility',
+    );
+    expectTypeOf<Parameters<typeof createFredClient>[0]>().not.toHaveProperty(
+      'fredCompatibility',
+    );
+    expectTypeOf<FredClient>().not.toHaveProperty('fredCompatibility');
+    expectTypeOf<FredAuthCtx>().not.toHaveProperty('fredCompatibility');
+    expectTypeOf<DeployCallOptions>().not.toHaveProperty('fredCompatibility');
+    expectTypeOf<LifecycleCallOptions>().not.toHaveProperty(
+      'fredCompatibility',
+    );
+    expectTypeOf<AgentCoreRuntime>().not.toHaveProperty('fredCompatibility');
+    expectTypeOf<OrchestrationDeployAppOptions>().not.toHaveProperty(
+      'fredCompatibility',
+    );
     expectTypeOf<Parameters<typeof validateManifest>>().toEqualTypeOf<
-      [unknown, FredCompatibility?]
-    >();
-    expectTypeOf<Parameters<typeof buildManifestPreview>[1]>().toEqualTypeOf<
-      FredCompatibility | undefined
+      [unknown]
     >();
     expectTypeOf<
-      Awaited<
-        ReturnType<typeof buildManifestPreview>
-      >['validation']['fred_compatibility']
-    >().toEqualTypeOf<FredCompatibility>();
+      Parameters<typeof buildManifestPreview>['length']
+    >().toEqualTypeOf<1>();
+    expectTypeOf<
+      Awaited<ReturnType<typeof buildManifestPreview>>['validation']
+    >().toEqualTypeOf<{
+      readonly valid: boolean;
+      readonly errors: readonly string[];
+    }>();
   });
 
   it('the 3 client factories are async and resolve to the precise re-emitted client type', () => {
@@ -481,7 +469,6 @@ describe('maintenance command identity through the SDK', () => {
         fetchFn?: typeof globalThis.fetch,
         allowLoopback?: boolean,
         idempotencyKey?: string,
-        fredCompatibility?: FredCompatibility,
       ]
     >();
     expectTypeOf(updateLease).parameters.toEqualTypeOf<
@@ -493,18 +480,17 @@ describe('maintenance command identity through the SDK', () => {
         fetchFn?: typeof globalThis.fetch,
         allowLoopback?: boolean,
         idempotencyKey?: string,
-        fredCompatibility?: FredCompatibility,
       ]
     >();
   });
 
-  it('exposes optional PR240 result keys and lifecycle options on free and bound calls', () => {
+  it('always returns the command key, and exposes lifecycle options on free and bound calls', () => {
     expectTypeOf<
       Awaited<ReturnType<typeof restartApp>>['idempotency_key']
-    >().toEqualTypeOf<string | undefined>();
+    >().toEqualTypeOf<string>();
     expectTypeOf<
       Awaited<ReturnType<typeof updateApp>>['idempotency_key']
-    >().toEqualTypeOf<string | undefined>();
+    >().toEqualTypeOf<string>();
     expectTypeOf<FredClient['restartApp']>().returns.toEqualTypeOf<
       ReturnType<typeof restartApp>
     >();

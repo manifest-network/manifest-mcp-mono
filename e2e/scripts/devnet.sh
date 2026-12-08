@@ -4,7 +4,9 @@
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
-compatibility=${FRED_COMPATIBILITY:-pr240}
+# production: the releases the Manifest networks run, from e2e/.production.
+# next: the submodule pins. A devnet belongs to the stack that created it.
+stack=${E2E_STACK:-next}
 compose=(docker compose -f "$repo_root/e2e/docker-compose.yml")
 native_dir=${FRED_NATIVE_BACKEND_DIR:-"$repo_root/e2e/.native-backend"}
 backend_unit=${FRED_BACKEND_UNIT:-manifest-mcp-e2e-backend}
@@ -28,48 +30,43 @@ trap cleanup_artifact EXIT
 [[ "$backend_unit" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.@-]*$ ]] || fail 'Invalid FRED_BACKEND_UNIT'
 [[ "$wait_timeout" =~ ^[1-9][0-9]*$ ]] || fail 'FRED_DEVNET_WAIT_TIMEOUT must be a positive number of seconds'
 
-case "$compatibility" in
-    pr240) ;;
-    v0.13)
-        compose=(docker compose --project-name mcp-e2e-v013 -f "$repo_root/e2e/docker-compose.v013.yml")
+case "$stack" in
+    next) ;;
+    production)
+        compose+=(-f "$repo_root/e2e/docker-compose.production.yml")
+        backend_image=mcp-e2e-fred:production
         ;;
-    *) fail 'FRED_COMPATIBILITY must be v0.13 or pr240' ;;
+    *) fail 'E2E_STACK must be production or next' ;;
 esac
 
+# The production stack builds immutable release commits, never a moving ref.
+require_production_source() {
+    local name=$1 expected=$2
+    local source_dir="$repo_root/e2e/.production/$name"
+    [ "$(git -C "$source_dir" rev-parse --show-toplevel 2>/dev/null)" = "$source_dir" ] &&
+        [ "$(git -C "$source_dir" rev-parse HEAD)" = "$expected" ] ||
+        fail "Clone $name at $expected into e2e/.production/$name (docs/e2e-setup.md); keep the submodules unchanged"
+    [ -z "$(git -C "$source_dir" status --porcelain)" ] || fail "Production $name source checkout must be clean"
+}
+
 build_devnet() {
-    if [ "$compatibility" = v0.13 ]; then
-        local source_dir="$repo_root/e2e/.fred-v013"
-        local expected=8f0cbd9431b482732d60d81fb59f94a37cd06486
-        [ "$(git -C "$source_dir" rev-parse --show-toplevel 2>/dev/null)" = "$source_dir" ] &&
-            [ "$(git -C "$source_dir" rev-parse HEAD)" = "$expected" ] ||
-            fail "Clone Fred $expected into e2e/.fred-v013; keep submodules/fred unchanged"
-        [ -z "$(git -C "$source_dir" status --porcelain)" ] || fail 'Legacy Fred source checkout must be clean'
+    if [ "$stack" = production ]; then
+        require_production_source fred d121e2635c670ed981720b7fccbc24d4c433ef69
+        require_production_source manifest-ledger 43e2e1abd00bf7a6b1c18c447f708cddbb61d3a8
     fi
     "${compose[@]}" build
 }
 
-refuse_opposite_storage() {
-    local prefix=$1 other_mode=$2 suffix
-    # A partial reset may remove the config volume while leaving authority or
-    # chain journals behind. Every member must be gone before changing modes.
+refuse_legacy_storage() {
+    local suffix
+    # The removed Fred v0.13 devnet kept its state in these volumes and wrote
+    # the same host XFS root without a storage identity. A partial reset may
+    # leave any of them behind; every member must be gone.
     for suffix in shared-data docker-backend-data providerd-data chain-data; do
-        if docker volume inspect "$prefix-$suffix" >/dev/null 2>&1; then
-            fail "$other_mode devnet storage exists ($prefix-$suffix); recreate matching disposable XFS and named volumes before switching Fred versions"
+        if docker volume inspect "mcp-e2e-v013-$suffix" >/dev/null 2>&1; then
+            fail "Fred v0.13 devnet storage exists (mcp-e2e-v013-$suffix); remove its volumes and recreate the disposable XFS before starting"
         fi
     done
-}
-
-start_legacy_devnet() {
-    # The two protocols have incompatible storage authority. Separate named
-    # volumes do not make their shared host XFS root safe for a downgrade.
-    [ ! -e /mnt/fred-xfs/.fred-backend-storage-identity.json ] &&
-        [ ! -L /mnt/fred-xfs/.fred-backend-storage-identity.json ] ||
-        fail 'PR #240 storage identity exists; recreate matching disposable XFS and named volumes before switching Fred versions'
-    refuse_opposite_storage mcp-e2e 'PR #240'
-    if systemctl is-active --quiet "$backend_unit"; then
-        fail 'PR #240 native backend is running; stop it before switching Fred versions'
-    fi
-    "${compose[@]}" up -d --wait --wait-timeout "$wait_timeout" --remove-orphans
 }
 
 start_devnet() {
@@ -77,7 +74,7 @@ start_devnet() {
     for prerequisite in docker node systemctl systemd-run curl xfs_quota; do
         command -v "$prerequisite" >/dev/null || fail "Missing prerequisite: $prerequisite"
     done
-    refuse_opposite_storage mcp-e2e-v013 v0.13
+    refuse_legacy_storage
     if systemctl is-active --quiet "$backend_unit"; then
         fail "Native backend $backend_unit is already running; use devnet.sh down before up"
     fi
@@ -172,23 +169,15 @@ stop_devnet() {
 
 case "${1:-}" in
     build) [ "$#" = 1 ] || fail 'Usage: devnet.sh build'; build_devnet ;;
-    up)
-        [ "$#" = 1 ] || fail 'Usage: devnet.sh up'
-        if [ "$compatibility" = v0.13 ]; then start_legacy_devnet; else start_devnet; fi
-        ;;
+    up) [ "$#" = 1 ] || fail 'Usage: devnet.sh up'; start_devnet ;;
     down)
         [ "$#" -le 2 ] || fail 'Usage: devnet.sh down [--volumes]'
-        if [ "$compatibility" = v0.13 ]; then
-            [ -z "${2:-}" ] || [ "$2" = --volumes ] || fail 'Usage: devnet.sh down [--volumes]'
-            "${compose[@]}" down --remove-orphans ${2:+"$2"}
-        else stop_devnet "${2:-}"; fi
+        stop_devnet "${2:-}"
         ;;
     logs)
         [ "$#" = 1 ] || fail 'Usage: devnet.sh logs'
         "${compose[@]}" logs
-        if [ "$compatibility" = pr240 ]; then
-            root_exec journalctl --unit "$backend_unit" --no-pager --output short-iso
-        fi
+        root_exec journalctl --unit "$backend_unit" --no-pager --output short-iso
         ;;
     *) fail 'Usage: devnet.sh build | up | down [--volumes] | logs' ;;
 esac

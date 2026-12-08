@@ -11,7 +11,6 @@ import { ProviderApiError, type ProviderErrorKind } from './provider.js';
 import {
   isBackendStorageLost,
   isBillingOnlyPayloadRefusal,
-  isIdempotencyKeyRequired,
   providerErrorReason,
 } from './provider-error-reason.js';
 
@@ -105,7 +104,6 @@ describe('providerErrorReason', () => {
     });
     expect(providerErrorReason(error)).toBeUndefined();
     expect(isBackendStorageLost(error)).toBe(false);
-    expect(isIdempotencyKeyRequired(error)).toBe(false);
     expect(isBillingOnlyPayloadRefusal(error)).toBe(false);
   });
 });
@@ -127,26 +125,6 @@ describe('isBackendStorageLost', () => {
         answer(404, '{"error":"x","code":404,"reason":"backend_storage_lost"}'),
       ),
     ).toBe(false);
-  });
-});
-
-describe('isIdempotencyKeyRequired', () => {
-  it('matches the PR #240 refusal of a keyless command', () => {
-    expect(
-      isIdempotencyKeyRequired(answer(KEY_REQUIRED.status, KEY_REQUIRED.text)),
-    ).toBe(true);
-  });
-
-  it.each([
-    // A malformed key is a different refusal.
-    [400, '{"error":"Idempotency-Key must be a canonical UUIDv4","code":400}'],
-    [
-      409,
-      '{"error":"Idempotency-Key header must occur exactly once","code":409}',
-    ],
-    [400, 'Idempotency-Key header must occur exactly once'],
-  ])('does not match status %i with body %j', (status, body) => {
-    expect(isIdempotencyKeyRequired(answer(status, body))).toBe(false);
   });
 });
 

@@ -9,8 +9,6 @@ import {
   CosmosClientManager,
   createFredClient,
   type FredClient,
-  type FredCompatibility,
-  type FredCompatibilityConfig,
   isRetryableError,
   ManifestMCPError,
   type ManifestQueryClient,
@@ -35,10 +33,7 @@ const MANIFEST = JSON.stringify({ image: 'nginx:1.27' });
 
 afterEach(() => vi.restoreAllMocks());
 
-async function clientWithFetch(
-  fetch: typeof globalThis.fetch,
-  fredCompatibility?: FredCompatibilityConfig,
-) {
+async function clientWithFetch(fetch: typeof globalThis.fetch) {
   const chain = makeSealedClientManager({
     getQueryClient: vi.fn(
       async () => makeMockQueryClient() as unknown as ManifestQueryClient,
@@ -52,30 +47,18 @@ async function clientWithFetch(
     config: makeMockConfig(),
     walletProvider: makeMockWallet({ signArbitrary: true }),
     fetch,
-    fredCompatibility,
   });
 }
 
 const operations = [
   {
     name: 'restart',
-    raw: (fetch: typeof globalThis.fetch, compatibility?: FredCompatibility) =>
-      restartLease(
-        PROVIDER_URL,
-        LEASE_UUID,
-        'auth-token',
-        fetch,
-        false,
-        undefined,
-        compatibility,
-      ),
+    raw: (fetch: typeof globalThis.fetch) =>
+      restartLease(PROVIDER_URL, LEASE_UUID, 'auth-token', fetch),
     run: (
       client: FredClient,
       idempotencyKey?: string,
-      options: Pick<
-        LifecycleCallOptions,
-        'providerUrl' | 'fredCompatibility'
-      > = {},
+      options: Pick<LifecycleCallOptions, 'providerUrl'> = {},
     ) =>
       client.restartApp(INPUT, {
         providerUrl: PROVIDER_URL,
@@ -86,24 +69,18 @@ const operations = [
   },
   {
     name: 'update',
-    raw: (fetch: typeof globalThis.fetch, compatibility?: FredCompatibility) =>
+    raw: (fetch: typeof globalThis.fetch) =>
       updateLease(
         PROVIDER_URL,
         LEASE_UUID,
         new TextEncoder().encode(MANIFEST),
         'auth-token',
         fetch,
-        false,
-        undefined,
-        compatibility,
       ),
     run: (
       client: FredClient,
       idempotencyKey?: string,
-      options: Pick<
-        LifecycleCallOptions,
-        'providerUrl' | 'fredCompatibility'
-      > = {},
+      options: Pick<LifecycleCallOptions, 'providerUrl'> = {},
     ) =>
       client.updateApp(
         { ...INPUT, manifest: MANIFEST },
@@ -119,7 +96,7 @@ const operations = [
 
 describe('SDK maintenance command identity', () => {
   it.each(operations)(
-    'defaults raw and bound $name calls to the legacy CORS header contract',
+    'sends the same author-supplied headers on raw and bound $name calls',
     async ({ name, raw, run }) => {
       const wire = sealedFetchProbe({
         [`/${name}`]: { status: 202, json: { status: 'accepted' } },
@@ -127,137 +104,22 @@ describe('SDK maintenance command identity', () => {
       await expect(raw(wire.fetch)).resolves.toEqual({ status: 'accepted' });
       const client = await clientWithFetch(wire.fetch);
       try {
-        await expect(run(client)).resolves.toEqual({
+        const result = await run(client);
+        expect(result).toEqual({
           lease_uuid: LEASE_UUID,
+          idempotency_key: new Headers(wire.calls[1].init.headers).get(
+            'Idempotency-Key',
+          ),
           status: 'accepted',
         });
         expect(wire.calls).toHaveLength(2);
         for (const request of wire.calls) {
-          // Fred v0.13 CORS permits only these author-supplied headers.
+          // A browser app can send these only if the provider's CORS policy
+          // allows each one, so the set is part of the contract.
           expect([...new Headers(request.init.headers).keys()].sort()).toEqual(
             name === 'restart'
-              ? ['authorization']
-              : ['authorization', 'content-type'],
-          );
-        }
-      } finally {
-        client.dispose();
-      }
-    },
-  );
-
-  it.each(operations)(
-    'selects the $name protocol by provider URL in a mixed fleet',
-    async ({ name, run }) => {
-      const wire = sealedFetchProbe({
-        [`/${name}`]: { status: 202, json: { status: 'accepted' } },
-      });
-      const client = await clientWithFetch(wire.fetch, {
-        [`${PROVIDER_URL}/`]: 'pr240',
-        'https://legacy.example.com': 'v0.13',
-      });
-      try {
-        const modern = await run(client, COMMAND_KEY);
-        expect(modern.idempotency_key).toBe(COMMAND_KEY);
-        for (const providerUrl of [
-          'https://legacy.example.com',
-          'https://unlisted.example.com',
-        ]) {
-          const legacy = await run(client, undefined, { providerUrl });
-          expect(legacy).not.toHaveProperty('idempotency_key');
-        }
-        expect(wire.calls).toHaveLength(3);
-        expect(
-          new Headers(wire.calls[0].init.headers).get('Idempotency-Key'),
-        ).toBe(COMMAND_KEY);
-        for (const request of wire.calls.slice(1)) {
-          expect(new Headers(request.init.headers).has('Idempotency-Key')).toBe(
-            false,
-          );
-        }
-        expect(wire.calls.map((call) => new URL(call.url).origin)).toEqual([
-          PROVIDER_URL,
-          'https://legacy.example.com',
-          'https://unlisted.example.com',
-        ]);
-      } finally {
-        client.dispose();
-      }
-    },
-  );
-
-  it.each(operations)(
-    'allows explicit per-call $name protocol overrides in both directions',
-    async ({ name, run }) => {
-      const wire = sealedFetchProbe({
-        [`/${name}`]: { status: 202, json: { status: 'accepted' } },
-      });
-      for (const configured of ['v0.13', 'pr240'] as const) {
-        const client = await clientWithFetch(wire.fetch, configured);
-        try {
-          const override = configured === 'v0.13' ? 'pr240' : 'v0.13';
-          const key = override === 'pr240' ? COMMAND_KEY : undefined;
-          const result = await run(client, key, {
-            fredCompatibility: override,
-          });
-          expect(result.idempotency_key).toBe(key);
-          expect(
-            new Headers(wire.calls.at(-1)?.init.headers).get('Idempotency-Key'),
-          ).toBe(key ?? null);
-        } finally {
-          client.dispose();
-        }
-      }
-      expect(wire.calls).toHaveLength(2);
-    },
-  );
-
-  it.each(operations)(
-    'rejects an unsupported legacy $name key before dispatch',
-    async ({ run }) => {
-      const wire = sealedFetchProbe();
-      const client = await clientWithFetch(wire.fetch);
-      try {
-        await expect(run(client, COMMAND_KEY)).rejects.toMatchObject({
-          code: 'INVALID_ARGUMENT',
-          message: expect.stringContaining(
-            'does not support command deduplication',
-          ),
-        });
-        expect(wire.calls).toHaveLength(0);
-      } finally {
-        client.dispose();
-      }
-    },
-  );
-
-  it.each(operations)(
-    'never automatically replays an uncertain legacy $name, raw or bound',
-    async ({ name, raw, run }) => {
-      const wire = sealedFetchProbe({
-        [`/${name}`]: { transportError: new Error('ECONNRESET') },
-      });
-      const client = await clientWithFetch(wire.fetch);
-      try {
-        for (const invoke of [() => raw(wire.fetch), () => run(client)]) {
-          const error = await withRetry(invoke, {
-            config: { maxRetries: 1, baseDelayMs: 1, maxDelayMs: 1 },
-          }).catch((cause: unknown) => cause);
-          expect(error).toMatchObject({
-            details: {
-              lease_uuid: LEASE_UUID,
-              operation: name,
-              outcome: 'unknown',
-            },
-          });
-          expect(error).not.toHaveProperty('details.idempotency_key');
-          expect(isRetryableError(error)).toBe(false);
-          expect(isTransientProviderError(error)).toBe(false);
-        }
-        expect(wire.calls).toHaveLength(2);
-        for (const request of wire.calls) {
-          expect(new Headers(request.init.headers).has('Idempotency-Key')).toBe(
-            false,
+              ? ['authorization', 'idempotency-key']
+              : ['authorization', 'content-type', 'idempotency-key'],
           );
         }
       } finally {
@@ -279,7 +141,7 @@ describe('SDK maintenance command identity', () => {
       const error = await withRetry(
         async () => {
           try {
-            return await raw(wire.fetch, 'pr240');
+            return await raw(wire.fetch);
           } catch (cause) {
             if (!(cause instanceof ProviderApiError)) throw cause;
             // Simulate another physical core copy: its public code/details remain
@@ -342,7 +204,7 @@ describe('SDK maintenance command identity', () => {
         [`/${name}`]: { streamError: failure },
       });
 
-      const error = await withRetry(() => raw(wire.fetch, 'pr240'), {
+      const error = await withRetry(() => raw(wire.fetch), {
         config: { maxRetries: 1, baseDelayMs: 1, maxDelayMs: 1 },
       }).catch((cause: unknown) => cause);
 
@@ -374,7 +236,7 @@ describe('SDK maintenance command identity', () => {
       const wire = sealedFetchProbe({
         [`/${name}`]: { status: 503, text: 'HTTP 503 unavailable' },
       });
-      const error = await withRetry(() => raw(wire.fetch, 'pr240'), {
+      const error = await withRetry(() => raw(wire.fetch), {
         config: { maxRetries: 1, baseDelayMs: 1, maxDelayMs: 1 },
       }).catch((cause: unknown) => cause);
       expect(wire.calls).toHaveLength(1);
@@ -407,7 +269,7 @@ describe('SDK maintenance command identity', () => {
       const wire = sealedFetchProbe({
         [`/${name}`]: { status: 202, json: { status: 'accepted' } },
       });
-      const client = await clientWithFetch(wire.fetch, 'pr240');
+      const client = await clientWithFetch(wire.fetch);
       try {
         await expect(run(client, COMMAND_KEY)).resolves.toEqual({
           lease_uuid: LEASE_UUID,
@@ -441,7 +303,7 @@ describe('SDK maintenance command identity', () => {
       const wire = sealedFetchProbe({
         [`/${name}`]: { transportError: new Error('ECONNRESET') },
       });
-      const client = await clientWithFetch(wire.fetch, 'pr240');
+      const client = await clientWithFetch(wire.fetch);
       try {
         const error = await withRetry(() => run(client), {
           config: { maxRetries: 1, baseDelayMs: 1, maxDelayMs: 1 },

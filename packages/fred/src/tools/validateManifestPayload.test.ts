@@ -14,15 +14,18 @@ import {
 } from './validateManifestPayload.js';
 
 describe('parseAndValidateManifestPayload', () => {
-  it('applies the selected policy to the exact payload bytes', () => {
-    const manifest =
-      '{"image":"nginx","user":"a:b:c","labels":{"com.docker.compose.project":"tenant"}}';
-    const legacy = parseAndValidateManifestPayload(manifest);
-    expect(new TextDecoder().decode(legacy.bytes)).toBe(manifest);
-    expect(legacy.validation.valid).toBe(true);
-    expect(() =>
-      parseAndValidateManifestPayload(manifest, 'pr240'),
-    ).toThrowError(
+  it('returns the exact payload bytes of an admitted manifest', () => {
+    const manifest = '{"image":"nginx","user":"a:b","labels":{"tier":"web"}}';
+    const admitted = parseAndValidateManifestPayload(manifest);
+    expect(new TextDecoder().decode(admitted.bytes)).toBe(manifest);
+    expect(admitted.validation.valid).toBe(true);
+  });
+
+  it.each([
+    '{"image":"nginx","user":"a:b:c"}',
+    '{"image":"nginx","labels":{"com.docker.compose.project":"tenant"}}',
+  ])('refuses %s, which Fred v0.14 does not admit', (manifest) => {
+    expect(() => parseAndValidateManifestPayload(manifest)).toThrowError(
       expect.objectContaining({ code: ManifestMCPErrorCode.INVALID_CONFIG }),
     );
   });
@@ -57,15 +60,26 @@ describe('parseAndValidateManifestPayload', () => {
     );
   });
 
-  it.each(['9223372036854775807', '-9223372036854775808'])(
-    'accepts signed int64 endpoint literal %s',
-    (literal) => {
-      const manifest = `{"image":"nginx","health_check":{"test":["NONE"],"interval":${literal}}}`;
-      expect(parseAndValidateManifestPayload(manifest).validation.valid).toBe(
-        true,
-      );
-    },
-  );
+  it('accepts the positive signed int64 endpoint literal', () => {
+    const manifest =
+      '{"image":"nginx","health_check":{"test":["NONE"],"interval":9223372036854775807}}';
+    expect(parseAndValidateManifestPayload(manifest).validation.valid).toBe(
+      true,
+    );
+  });
+
+  it('reads the negative signed int64 endpoint literal as a duration, not an overflow', () => {
+    const manifest =
+      '{"image":"nginx","health_check":{"test":["NONE"],"interval":-9223372036854775808}}';
+    expect(() => parseAndValidateManifestPayload(manifest)).toThrowError(
+      expect.objectContaining({
+        code: ManifestMCPErrorCode.INVALID_CONFIG,
+        message: expect.stringContaining(
+          'health_check.interval: must be 0 (the default) or at least 1ms',
+        ),
+      }),
+    );
+  });
 
   it.each([
     ['positive endpoint + 1', '9223372036854775808'],

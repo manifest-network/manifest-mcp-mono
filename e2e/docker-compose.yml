@@ -1,7 +1,7 @@
 # E2E Docker Compose for MCP Server Integration Testing
 #
 # Services:
-#   - chain: Blockchain node (manifest-ledger, billing-v2 branch)
+#   - chain: Blockchain node (manifest-ledger)
 #   - init: Register provider and create SKUs, generate configs
 #   - Native docker-backend: managed by scripts/devnet.sh on the Docker host
 #   - placement-init: Prove and initialize fresh provider placement authority
@@ -10,6 +10,9 @@
 # Usage:
 #   bash e2e/scripts/devnet.sh up
 #   bash e2e/scripts/devnet.sh down
+#
+# This file alone is the `next` stack, built from the submodules. devnet.sh adds
+# docker-compose.production.yml for E2E_STACK=production.
 # Preserve named volumes and /mnt/fred-xfs together across restarts. A complete
 # disposable reset must recreate BOTH; see docs/e2e-setup.md before using down -v.
 
@@ -18,6 +21,7 @@ services:
   # Blockchain Node
   # ===========================================================================
   chain:
+    image: mcp-e2e-chain:local
     build:
       context: ../submodules/manifest-ledger
       dockerfile: ../../e2e/docker/manifest-ledger/Dockerfile
@@ -25,6 +29,9 @@ services:
       - chain-data:/persistent
       - shared-data:/shared
       - ./scripts/init_chain.sh:/usr/local/bin/init_chain.sh:ro
+    # Recorded in new chain data and required of existing chain data.
+    environment:
+      - DEVNET_STACK=next
     ports:
       - "9090:9090"   # gRPC
       - "26657:26657" # RPC
@@ -44,6 +51,7 @@ services:
   # Chain Initialization (Provider + SKU Registration)
   # ===========================================================================
   init:
+    image: mcp-e2e-chain:local
     build:
       context: ../submodules/manifest-ledger
       dockerfile: ../../e2e/docker/manifest-ledger/Dockerfile

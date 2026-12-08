@@ -7,28 +7,21 @@ import { metaHashHex } from '../manifest.js';
 import { buildManifestPreview } from './buildManifestPreview.js';
 
 describe('buildManifestPreview', () => {
-  it('defaults to legacy validation and can preview PR240 policy without changing bytes', async () => {
+  it('reports a rejected raw manifest without changing its bytes or naming a policy', async () => {
     const manifest =
       '{"image":"nginx","user":"a:b:c","labels":{"com.docker.compose.project":"tenant"}}';
-    const legacy = await buildManifestPreview({ manifest });
-    const modern = await buildManifestPreview({ manifest }, 'pr240');
-    expect(legacy.validation.valid).toBe(true);
-    expect(modern.validation.valid).toBe(false);
-    expect(legacy.validation).toHaveProperty('fred_compatibility', 'v0.13');
-    expect(modern.validation).toHaveProperty('fred_compatibility', 'pr240');
-    expect(modern.manifest_json).toBe(legacy.manifest_json);
-    expect(modern.meta_hash_hex).toBe(legacy.meta_hash_hex);
+    const preview = await buildManifestPreview({ manifest });
+    expect(preview.validation.valid).toBe(false);
+    expect(preview.validation.errors.join(' ')).toContain(
+      "reserved prefix 'com.docker.compose.'",
+    );
+    expect(preview.validation.errors.join(' ')).toContain('manifest.user:');
+    expect(Object.keys(preview.validation).sort()).toEqual(['errors', 'valid']);
+    expect(preview.manifest_json).toBe(manifest);
+    expect(preview.meta_hash_hex).toBe(await metaHashHex(manifest));
   });
 
   describe('mode selection', () => {
-    it('rejects an unknown policy instead of reporting a policy it did not apply', async () => {
-      await expect(
-        buildManifestPreview({ image: 'nginx', port: 80 }, 'latest' as never),
-      ).rejects.toMatchObject({
-        code: ManifestMCPErrorCode.INVALID_CONFIG,
-      });
-    });
-
     it('rejects when no input mode is provided', async () => {
       await expect(buildManifestPreview({})).rejects.toBeInstanceOf(
         ManifestMCPError,

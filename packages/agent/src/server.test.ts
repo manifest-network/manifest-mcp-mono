@@ -120,7 +120,7 @@ function makeServer(
   orchestrators?: Partial<AgentOrchestrators>,
   options: Pick<
     AgentMCPServerOptions,
-    'chainDataFile' | 'dataDir' | 'fetchGuarded' | 'fredCompatibility'
+    'chainDataFile' | 'dataDir' | 'fetchGuarded'
   > = {},
 ): AgentMCPServer {
   return new AgentMCPServer({
@@ -218,21 +218,12 @@ function parseResultCode(captured: CaptureResult): {
 // ---------------------------------------------------------------------
 
 describe('AgentMCPServer', () => {
-  describe('Fred compatibility configuration', () => {
+  describe('MANIFEST_FRED_COMPATIBILITY startup check', () => {
     afterEach(() => vi.unstubAllEnvs());
 
-    it.each([
-      { environment: undefined, explicit: undefined, expected: 'v0.13' },
-      { environment: 'pr240', explicit: undefined, expected: 'pr240' },
-      {
-        environment: '{"https://fred.example/":"pr240"}',
-        explicit: undefined,
-        expected: { 'https://fred.example': 'pr240' },
-      },
-      { environment: 'invalid', explicit: 'v0.13' as const, expected: 'v0.13' },
-    ])(
-      'forwards the configured contract into orchestration: %j',
-      async ({ environment, explicit, expected }) => {
+    it.each([undefined, 'pr240', '{"https://fred.example/":"pr240"}'])(
+      'starts and orchestrates without a mode when the variable is %j',
+      async (environment) => {
         vi.stubEnv('MANIFEST_FRED_COMPATIBILITY', environment);
         const deploy = vi.fn<AgentOrchestrators['deployApp']>(async () => ({
           leaseUuid: 'lease-1',
@@ -243,7 +234,7 @@ describe('AgentMCPServer', () => {
         }));
         const server = makeServer(
           { deployApp: deploy },
-          { fetchGuarded: false, fredCompatibility: explicit },
+          { fetchGuarded: false },
         );
         const result = await callToolWithCapture(
           server,
@@ -253,18 +244,27 @@ describe('AgentMCPServer', () => {
         );
         expect(result.toolResult.isError).not.toBe(true);
         expect(deploy).toHaveBeenCalledTimes(1);
-        expect(deploy.mock.calls[0][2].fredCompatibility).toEqual(expected);
+        // The accepted value is ignored: nothing derived from it reaches agent-core.
+        expect(deploy.mock.calls[0][2]).not.toHaveProperty('fredCompatibility');
       },
     );
 
-    it('refuses malformed configuration before acquiring a chain client', async () => {
-      vi.stubEnv('MANIFEST_FRED_COMPATIBILITY', 'latest');
-      const { CosmosClientManager } = await import(
-        '@manifest-network/manifest-mcp-core'
-      );
-      expect(() => makeServer()).toThrow('MANIFEST_FRED_COMPATIBILITY');
-      expect(CosmosClientManager.getInstance).not.toHaveBeenCalled();
-    });
+    it.each(['v0.13', '{"https://fred.example/":"v0.13"}', 'latest'])(
+      'refuses %s before acquiring a chain client',
+      async (environment) => {
+        vi.stubEnv('MANIFEST_FRED_COMPATIBILITY', environment);
+        const { CosmosClientManager } = await import(
+          '@manifest-network/manifest-mcp-core'
+        );
+        expect(() => makeServer()).toThrow(
+          expect.objectContaining({
+            code: 'INVALID_CONFIG',
+            message: expect.stringContaining('Fred v0.13 support was removed'),
+          }),
+        );
+        expect(CosmosClientManager.getInstance).not.toHaveBeenCalled();
+      },
+    );
   });
 
   // ─────────────────────────────────────────────────────────────────

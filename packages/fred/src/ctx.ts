@@ -1,5 +1,4 @@
 import type { CapabilityCtx } from '@manifest-network/manifest-mcp-core';
-import type { FredCompatibilityConfig } from './compatibility.js';
 import type { ProviderAuthPort } from './http/provider-auth.js';
 
 /**
@@ -17,8 +16,6 @@ export type FredReadCtx = Pick<
   'query' | 'chain' | 'fetch' | 'logger'
 > & {
   readonly allowLoopback?: boolean;
-  /** Provider protocol selection. Defaults to released Fred v0.13 behavior. */
-  readonly fredCompatibility?: FredCompatibilityConfig;
 };
 
 /**

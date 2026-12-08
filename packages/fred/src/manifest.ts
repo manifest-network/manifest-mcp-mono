@@ -17,7 +17,6 @@ import {
   ManifestMCPError,
   ManifestMCPErrorCode,
 } from '@manifest-network/manifest-mcp-core';
-import type { FredCompatibility } from './compatibility.js';
 import { FRED_MANIFEST_LIMITS } from './generated/fred-manifest-limits.js';
 
 const MAX_NAME_LENGTH = 32;
@@ -301,9 +300,6 @@ const HEALTH_CHECK_KEYS = new Set<string>([
 const ENV_NAME_BLOCKED_PREFIX_RE = /^(ld_|fred_|docker_)/i;
 // Unicode case folding matches Go's regexp policy, including K/K and ſ/S.
 const RESERVED_LABEL_PREFIX_RE = /^(fred|traefik|com\.docker\.compose)\./iu;
-// v0.13 compares an ASCII-byte-length prefix with EqualFold. Unicode folds
-// with longer UTF-8 encodings therefore do not match its reserved namespaces.
-const LEGACY_RESERVED_LABEL_PREFIX_RE = /^(fred|traefik)\./i;
 const PORT_CONFIG_KEYS = new Set<string>(['host_port', 'ingress']);
 const TMPFS_BLOCKED = new Set<string>(['/', '/tmp', '/run']);
 const TMPFS_BLOCKED_PREFIXES = ['/proc', '/sys', '/dev'];
@@ -640,7 +636,6 @@ function validateService(
   scope: string,
   inStack: boolean,
   errors: BoundedValidationErrors,
-  compatibility: FredCompatibility,
 ): void {
   if (!isPlainObject(service)) {
     errors.push(`${scope}: must be a JSON object`);
@@ -791,11 +786,7 @@ function validateService(
       }
       for (const key of labelKeys) {
         const labelPath = mapKeyPath(`${scope}.labels`, key);
-        const reserved = key.match(
-          compatibility === 'pr240'
-            ? RESERVED_LABEL_PREFIX_RE
-            : LEGACY_RESERVED_LABEL_PREFIX_RE,
-        );
+        const reserved = key.match(RESERVED_LABEL_PREFIX_RE);
         if (reserved) {
           // Normalize only the bounded, matched prefix for canonical diagnostics.
           const prefix = `${reserved[1].normalize('NFKC').toLowerCase()}.`;
@@ -863,15 +854,13 @@ function validateService(
       errors.push(`${scope}.user: must be a string`);
     } else if (service.user.length > 0) {
       const u = service.user;
-      const whitespace =
-        compatibility === 'pr240' ? /[ \t\n\r\f\v]/ : /[ \t\n\r]/;
-      if (whitespace.test(u)) {
+      if (u.match(/[ \t\n\r\f\v]/)) {
         errors.push(`${scope}.user: cannot contain whitespace`);
       } else {
         const colon = u.indexOf(':');
         if (colon === 0 || colon === u.length - 1) {
           errors.push(`${scope}.user: user/group parts cannot be empty`);
-        } else if (compatibility === 'pr240' && colon !== u.lastIndexOf(':')) {
+        } else if (colon !== u.lastIndexOf(':')) {
           errors.push(`${scope}.user: must contain at most one colon`);
         }
       }
@@ -934,13 +923,11 @@ function validateService(
             `${scope}.health_check.${field}: must be a valid Go duration string or integer nanoseconds`,
           );
         } else if (
-          compatibility === 'pr240' &&
-          (nanoseconds < 0n ||
-            (nanoseconds > 0n &&
-              nanoseconds < HEALTH_CHECK_MINIMUM_NANOSECONDS))
+          nanoseconds < 0n ||
+          (nanoseconds > 0n && nanoseconds < HEALTH_CHECK_MINIMUM_NANOSECONDS)
         ) {
-          // Fred PR #254 (ENG-1127) refuses what Docker would reject at container
-          // create. v0.13 admitted these; a negative value fell back to the default.
+          // Fred v0.14 (PR #254, ENG-1127) refuses what Docker would reject at
+          // container create.
           errors.push(
             `${scope}.health_check.${field}: must be 0 (the default) or at least 1ms`,
           );
@@ -1147,13 +1134,10 @@ function validateStackDependencies(
  * admission rules. The published schema remains a generated drift/test
  * artifact, but is deliberately not authoritative at runtime because it is
  * narrower than Fred's decoder. Diagnostics are bounded before they can enter
- * an MCP error response or model context. Defaults to released Fred v0.13;
- * select 'pr240' for its stricter reserved-label and user syntax policy.
+ * an MCP error response or model context. The rules are Fred v0.14's: its
+ * reserved-label namespaces, user syntax and health-check duration floor.
  */
-export function validateManifest(
-  manifest: unknown,
-  compatibility: FredCompatibility = 'v0.13',
-): ManifestValidationResult {
+export function validateManifest(manifest: unknown): ManifestValidationResult {
   const errors = new BoundedValidationErrors();
 
   if (!isPlainObject(manifest)) {
@@ -1195,7 +1179,6 @@ export function validateManifest(
           servicePath,
           true,
           errors,
-          compatibility,
         );
       }
       validateStackDependencies(decodedManifest.services, errors);
@@ -1209,7 +1192,7 @@ export function validateManifest(
   }
 
   // Single-service manifest.
-  validateService(decodedManifest, 'manifest', false, errors, compatibility);
+  validateService(decodedManifest, 'manifest', false, errors);
   const reportedErrors = errors.reported();
   return {
     valid: reportedErrors.length === 0,

@@ -2,94 +2,47 @@ import {
   ManifestMCPError,
   ManifestMCPErrorCode,
 } from '@manifest-network/manifest-mcp-core';
-import { trimTrailingSlashes } from './trailing-slashes.js';
 
-/** Select the provider contract explicitly; never infer it from a failed POST. */
-export type FredCompatibility = 'v0.13' | 'pr240';
+/** The environment variable that selected a provider protocol before Fred v0.13 support was removed. */
+const FRED_COMPATIBILITY_ENV = 'MANIFEST_FRED_COMPATIBILITY';
 
-/** A global mode, or modes keyed by provider API URL. Unlisted providers use v0.13. */
-export type FredCompatibilityConfig =
-  | FredCompatibility
-  | Readonly<Record<string, FredCompatibility>>;
+/** The only mode the removed selector still tolerates: the Fred v0.14 contract every client now uses. */
+const CURRENT_MODE = 'pr240';
 
-function invalid(message: string): never {
-  throw new ManifestMCPError(ManifestMCPErrorCode.INVALID_CONFIG, message);
-}
-
-function mode(value: unknown): FredCompatibility {
-  if (value === 'v0.13' || value === 'pr240') return value;
-  return invalid('fredCompatibility must be "v0.13" or "pr240".');
-}
-
-function providerKey(value: string): string {
-  try {
-    const url = new URL(value);
-    if (url.protocol === 'http:' || url.protocol === 'https:') {
-      return trimTrailingSlashes(url.href);
-    }
-  } catch {
-    // Configuration diagnostics must not expose credentials from a malformed URL.
-  }
-  return invalid(
-    'Fred compatibility maps require absolute HTTP(S) provider URLs.',
-  );
-}
-
-/** Validate and snapshot configuration so caller mutations cannot switch protocols. */
-export function normalizeFredCompatibility(
-  config: FredCompatibilityConfig | undefined,
-): FredCompatibilityConfig {
-  if (config === undefined) return 'v0.13';
-  if (typeof config === 'string') return mode(config);
-  if (!config || typeof config !== 'object' || Array.isArray(config)) {
-    return invalid('fredCompatibility must be a mode or a provider URL map.');
-  }
-  const result: Record<string, FredCompatibility> = {};
-  for (const [url, value] of Object.entries(config)) {
-    const key = providerKey(url);
-    if (Object.keys(result).includes(key)) {
-      return invalid(
-        'Fred compatibility map contains duplicate provider URLs.',
-      );
-    }
-    result[key] = mode(value);
-  }
-  return Object.freeze(result);
-}
-
-/** Call overrides precede provider configuration; unspecified providers stay legacy. */
-export function resolveFredCompatibility(
-  config: FredCompatibilityConfig | undefined,
-  providerUrl?: string,
-  override?: FredCompatibility,
-): FredCompatibility {
-  if (override !== undefined) return mode(override);
-  const normalized = normalizeFredCompatibility(config);
-  if (typeof normalized === 'string') return normalized;
-  if (providerUrl === undefined) {
-    return invalid(
-      'A provider URL is required to select its Fred compatibility mode.',
-    );
-  }
-  return normalized[providerKey(providerUrl)] ?? 'v0.13';
-}
-
-/** Parse an optional environment value; explicit configuration takes precedence. */
-export function resolveFredCompatibilityConfig(
-  explicit: FredCompatibilityConfig | undefined,
-  environment: string | undefined,
-): FredCompatibilityConfig {
-  if (explicit !== undefined || environment === undefined)
-    return normalizeFredCompatibility(explicit);
-  const value = environment.trim();
-  if (value === 'v0.13' || value === 'pr240') return value;
+function selectsOnlyCurrentContract(value: string): boolean {
+  if (value === CURRENT_MODE) return true;
   let parsed: unknown;
   try {
     parsed = JSON.parse(value);
   } catch {
-    return invalid(
-      'MANIFEST_FRED_COMPATIBILITY must be v0.13, pr240, or a JSON provider URL map.',
-    );
+    return false;
   }
-  return normalizeFredCompatibility(parsed as FredCompatibilityConfig);
+  return (
+    typeof parsed === 'object' &&
+    parsed !== null &&
+    !Array.isArray(parsed) &&
+    Object.values(parsed).every((mode) => mode === CURRENT_MODE)
+  );
+}
+
+/**
+ * Startup check for the MCP servers. `MANIFEST_FRED_COMPATIBILITY` used to select
+ * the Fred v0.13 protocol (keyless restart/update, laxer manifest rules) globally
+ * or per provider URL. The client now always speaks the Fred v0.14 contract, so a
+ * value that asked for it (`pr240`, or a JSON provider map whose values are all
+ * `pr240`) changes nothing and is accepted. Every other value is refused: an
+ * operator who configured v0.13 for a provider must learn at startup that the
+ * provider will receive the other protocol, not discover it from a failed command.
+ *
+ * The value is never echoed: a provider URL map can carry credentials.
+ */
+export function assertFredCompatibilityEnvUnused(
+  environment: string | undefined,
+): void {
+  if (environment === undefined) return;
+  if (selectsOnlyCurrentContract(environment.trim())) return;
+  throw new ManifestMCPError(
+    ManifestMCPErrorCode.INVALID_CONFIG,
+    `${FRED_COMPATIBILITY_ENV} selects a Fred compatibility mode that no longer exists: Fred v0.13 support was removed and every provider is addressed with the Fred v0.14 contract. Unset ${FRED_COMPATIBILITY_ENV}.`,
+  );
 }
