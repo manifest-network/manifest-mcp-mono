@@ -104,8 +104,8 @@ export function extractPaginationArgs(
  * `@cosmjs/encoding` — importing the base64 codec here would drag it into every
  * tree-shaken consumer of the pagination helpers (e.g. the SDK `/catalog`
  * surface via `sku-resolution`). Scoped to callers that surface a usable cursor
- * (today: billing `provider-withdrawable`) rather than folded into
- * `extractPaginationArgs`, so the 1:1 list queries keep their `--limit`-only
+ * (today: billing `provider-withdrawable` and the two `streams-by-*` queries)
+ * rather than folded into `extractPaginationArgs`, so the 1:1 list queries keep their `--limit`-only
  * surface.
  *
  * @returns the raw base64 cursor (undefined when `--key` is absent) and the

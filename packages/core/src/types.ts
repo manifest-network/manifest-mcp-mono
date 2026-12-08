@@ -82,6 +82,7 @@ import type {
   Params as BillingParams,
   CreditAccount,
   Lease,
+  Stream,
 } from '@manifest-network/manifestjs/dist/codegen/liftedinit/billing/v1/types.js';
 // SKU module types (Manifest-specific)
 import type {
@@ -795,6 +796,21 @@ export interface ProviderWithdrawableResult {
   readonly nextKey?: string;
 }
 
+/**
+ * One page of settlement streams, from `streams-by-provider` or
+ * `streams-by-tenant` (manifest-ledger v2.5.0). A stream is the settlement
+ * aggregate for one (provider, tenant, denom): it sums the rate of the ACTIVE
+ * leases the tenant holds with the provider in that denom.
+ */
+export interface StreamsResult {
+  readonly streams: readonly Stream[];
+  /**
+   * Opaque base64 continuation cursor. Present only when more streams remain;
+   * pass it back as `--key` to fetch the next page. Absent on the final page.
+   */
+  readonly nextKey?: string;
+}
+
 export interface CreditEstimateResult {
   readonly estimate: QueryCreditEstimateResponse;
 }
@@ -1076,6 +1092,7 @@ export type QueryResult =
   | CreditAddressResult
   | WithdrawableAmountResult
   | ProviderWithdrawableResult
+  | StreamsResult
   | CreditEstimateResult
   | LeaseByCustomDomainResult
   | SkuParamsResult

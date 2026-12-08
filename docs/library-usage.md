@@ -622,6 +622,29 @@ const { balance } = await client.query.cosmos.bank.v1beta1.balance({ address, de
 - **CosmWasm query bytes.** `smartContractState().data` contains UTF-8 JSON bytes for any valid JSON value, including strings, numbers, booleans and null; decode the bytes and parse the JSON to recover the contract result. Contract-defined object keys are preserved. `rawContractState().data` instead contains raw bytes and need not be valid UTF-8 or JSON.
 - **Unsupported over REST.** `cosmos.orm.query.v1alpha1` and `liftedinit.manifest.v1` throw `UNSUPPORTED_QUERY` on property access (no LCD support / no query service). Neither has an app-facing read; everything else routes.
 
+### Settlement streams (manifest-ledger v2.5.0)
+
+From manifest-ledger v2.5.0 the chain settles billing per **stream**: one stream for each provider, tenant and denom, summing the rate of the ACTIVE leases the tenant holds with that provider in that denom. The SDK adds nothing to the two stream queries, so they are reached through `client.query` (they need ManifestJS 5):
+
+```ts
+const billing = client.query.liftedinit.billing.v1;
+
+// What a tenant pays each provider. `streamsByProvider({ providerUuid })` is the provider's view.
+const { streams, pagination } = await billing.streamsByTenant({ tenant });
+for (const { providerUuid, denom, state } of streams) {
+  // state.rate: per-second rate, state.leaseCount: ACTIVE leases in the stream,
+  // state.lastSettledAt: accrual is settled up to this time,
+  // state.exhaustedAt: set once the tenant's credit ran out for this stream.
+}
+```
+
+Each response is one page: pass `pagination.nextKey` back as the next request's `pagination.key` until it is empty. A chain before v2.5.0 has no such query and rejects the call. What changes for an app:
+
+- **A stream whose `exhaustedAt` is set is frozen.** The chain closes its leases over the next blocks, and a top-up made after the freeze does not save them: the new credit is not spent on the frozen stream. Warn from `creditEstimate` before the credit runs out; `stream_exhausted` is already too late.
+- **Reads do not settle.** A stream whose tenant has run out of credit stays unfrozen, and its leases stay ACTIVE, until a transaction settles it (a withdrawal, an acknowledgement or a close).
+- **`Lease.lastSettledAt` is never set**, and is optional in ManifestJS 5. With ManifestJS 4 a v2.5.0 lease read over RPC decoded it as the current time. Read `state.lastSettledAt` of the lease's stream instead.
+- **`lease_auto_closed` is a block event** on v2.5.0, not a transaction event. Subscribe with `tm.event='NewBlockEvents'`.
+
 ## Faucet
 
 Funding a brand-new wallet's gas is a testnet/operator concern, so the faucet ops live on the dedicated `@manifest-network/manifest-sdk/faucet` subpath — deliberately **off the root barrel**, so a production app never picks them up by accident. It's browser-safe and carries `requestFaucet`, `requestFaucetCredit`, and `fetchFaucetStatus` (plus the `FaucetAccount` / `FaucetDripResult` / `FaucetStatusResponse` / `RequestFaucetResult` types) for an in-app top-up affordance:

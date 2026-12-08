@@ -1,5 +1,10 @@
 # Build stage - compile manifestd from source
-FROM golang:1.25-alpine AS go-builder
+#
+# Pinned to the exact patch that submodules/manifest-ledger's go.mod names as its
+# toolchain (v2.5.0: `go 1.26.0`, `toolchain go1.26.11`). These images set
+# GOTOOLCHAIN=local, so a builder older than the `go` line fails at
+# `go mod download`. Bump this line with any gitlink move that changes it.
+FROM golang:1.26.11-alpine AS go-builder
 
 SHELL ["/bin/sh", "-ecuxo", "pipefail"]
 

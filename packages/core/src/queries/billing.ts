@@ -14,11 +14,13 @@ import {
   ManifestMCPError,
   ManifestMCPErrorCode,
   type ProviderWithdrawableResult,
+  type StreamsResult,
   type WithdrawableAmountResult,
 } from '../types.js';
 import {
   extractCursorArg,
   extractPaginationArgs,
+  type PaginationConfig,
   requireArgs,
 } from './utils.js';
 
@@ -32,8 +34,43 @@ type BillingQueryResult =
   | CreditAddressResult
   | WithdrawableAmountResult
   | ProviderWithdrawableResult
+  | StreamsResult
   | CreditEstimateResult
   | LeaseByCustomDomainResult;
+
+/**
+ * Parse `[--limit <n>] [--key <base64-cursor>] <id>` for the billing queries
+ * that surface a usable continuation cursor: one wire call per invocation, the
+ * caller loops on the returned `nextKey`.
+ */
+function extractCursorPage(
+  args: string[],
+  subcommand: string,
+  idName: string,
+): { id: string; pagination: PaginationConfig } {
+  const context = `billing ${subcommand}`;
+  const { pagination, remainingArgs: afterLimit } = extractPaginationArgs(
+    args,
+    context,
+  );
+  const { keyBase64, remainingArgs } = extractCursorArg(afterLimit, context);
+  requireArgs(remainingArgs, 1, [idName], context);
+  const [id] = remainingArgs;
+  if (!keyBase64) return { id, pagination };
+  try {
+    return { id, pagination: { ...pagination, key: fromBase64(keyBase64) } };
+  } catch {
+    throw new ManifestMCPError(
+      ManifestMCPErrorCode.QUERY_FAILED,
+      `Invalid --key: "${keyBase64}". Expected a base64-encoded pagination cursor from a previous ${subcommand} response.`,
+    );
+  }
+}
+
+/** The response cursor as base64, or nothing on the last page. */
+function nextKeyField(nextKey: Uint8Array | undefined): { nextKey?: string } {
+  return nextKey && nextKey.length > 0 ? { nextKey: toBase64(nextKey) } : {};
+}
 
 /**
  * Route billing module query to manifestjs query client
@@ -170,43 +207,51 @@ export async function routeBillingQuery(
       // `pagination` and surface the response cursor as `nextKey` — one wire call
       // per invocation; the caller loops on `nextKey` and sums the amounts for
       // the provider's full withdrawable total.
-      const { pagination, remainingArgs: afterLimit } = extractPaginationArgs(
+      const { id: providerUuid, pagination } = extractCursorPage(
         args,
-        'billing provider-withdrawable',
+        'provider-withdrawable',
+        'provider-uuid',
       );
-      const { keyBase64, remainingArgs } = extractCursorArg(
-        afterLimit,
-        'billing provider-withdrawable',
-      );
-      requireArgs(
-        remainingArgs,
-        1,
-        ['provider-uuid'],
-        'billing provider-withdrawable',
-      );
-      const [providerUuid] = remainingArgs;
-      let key: Uint8Array | undefined;
-      if (keyBase64) {
-        try {
-          key = fromBase64(keyBase64);
-        } catch {
-          throw new ManifestMCPError(
-            ManifestMCPErrorCode.QUERY_FAILED,
-            `Invalid --key: "${keyBase64}". Expected a base64-encoded pagination cursor from a previous provider-withdrawable response.`,
-          );
-        }
-      }
       const result = await billing.providerWithdrawable({
         providerUuid,
-        pagination: key ? { ...pagination, key } : pagination,
+        pagination,
       });
-      const nextKey = result.pagination?.nextKey;
       return {
         amounts: result.amounts,
         leaseCount: result.leaseCount,
-        ...(nextKey && nextKey.length > 0
-          ? { nextKey: toBase64(nextKey) }
-          : {}),
+        ...nextKeyField(result.pagination?.nextKey),
+      };
+    }
+
+    // manifest-ledger v2.5.0 settles billing per stream: one stream per
+    // (provider, tenant, denom). A chain before it has no such query and its
+    // failure passes through unchanged.
+    case 'streams-by-provider': {
+      const { id: providerUuid, pagination } = extractCursorPage(
+        args,
+        'streams-by-provider',
+        'provider-uuid',
+      );
+      const result = await billing.streamsByProvider({
+        providerUuid,
+        pagination,
+      });
+      return {
+        streams: result.streams,
+        ...nextKeyField(result.pagination?.nextKey),
+      };
+    }
+
+    case 'streams-by-tenant': {
+      const { id: tenant, pagination } = extractCursorPage(
+        args,
+        'streams-by-tenant',
+        'tenant-address',
+      );
+      const result = await billing.streamsByTenant({ tenant, pagination });
+      return {
+        streams: result.streams,
+        ...nextKeyField(result.pagination?.nextKey),
       };
     }
 
