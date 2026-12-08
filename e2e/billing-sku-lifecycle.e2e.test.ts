@@ -293,23 +293,18 @@ describe('Billing/SKU lifecycle', () => {
     },
   );
 
-  // The raw LCD answer the classifier reads: gRPC Unimplemented (12) through
-  // the gRPC gateway, or gRPC Unknown (2) carrying the status text when the
-  // node serves REST through ABCI.
+  // The raw LCD answer the classifier reads. The devnet node serves REST
+  // through its gRPC server, so the status arrives as itself: 501 with gRPC
+  // code 12. A node with gRPC disabled serves REST through ABCI and answers 500
+  // with code 2 and the status text in the message; the devnet cannot produce
+  // that form, which unit tests cover.
   it('wire: the LCD answers the per-lease withdrawable route with Unimplemented', async () => {
     const response = await fetch(
       `${REST_URL}/liftedinit/billing/v1/lease/${activeLeaseUuid}/withdrawable`,
     );
     const body = (await response.json()) as { code?: number; message?: string };
-    console.error(
-      `[e2e] per-lease withdrawable over LCD: HTTP ${response.status} ${JSON.stringify(body)}`,
-    );
-    expect(response.ok).toBe(false);
-    if (body.code === 2) {
-      expect(body.message).toMatch(/rpc error: code = Unimplemented/);
-    } else {
-      expect(body.code).toBe(12);
-    }
+    expect(response.status).toBe(501);
+    expect(body.code).toBe(12);
     expect(body.message).toMatch(/settlement is per stream/);
   });
 
@@ -398,9 +393,8 @@ describe('Billing/SKU lifecycle', () => {
       args: [activeLeaseUuid],
       wait_for_confirmation: true,
     });
-    console.error(
-      `[e2e] lease-UUID withdraw: ${err.code} ${JSON.stringify(err.message)}`,
-    );
+    // Refused by the gas simulation, so nothing is broadcast.
+    expect(err.code).toBe('TX_FAILED');
     expect(err.message).toMatch(/lease_uuids is no longer supported/);
   });
 
@@ -434,7 +428,8 @@ describe('Billing/SKU lifecycle', () => {
     // A close settles the lease's stream and pays the provider. The gas
     // simulation runs at the time of the last committed block, so it can miss
     // that payout (about 28,400 gas); the default 1.5 multiplier has to cover
-    // it, because a tenant close is not retried on out-of-gas.
+    // it, because a tenant close is not retried on out-of-gas. First measured
+    // on manifest-ledger v2.5.0: 162,634 used of 214,037 declared (76%).
     const result = await client.callTool<{
       code: number;
       gasUsed?: string;
@@ -449,6 +444,8 @@ describe('Billing/SKU lifecycle', () => {
       `[e2e] tenant close-lease gas: used ${result.gasUsed} of ${result.gasWanted}`,
     );
     expect(result.code).toBe(0);
+    // Fails before the margin is gone, not when a close runs out of gas.
+    expect(Number(result.gasUsed) / Number(result.gasWanted)).toBeLessThan(0.9);
   });
 
   // ==========================================================================

@@ -638,12 +638,13 @@ for (const { providerUuid, denom, state } of streams) {
 }
 ```
 
-Each response is one page: pass `pagination.nextKey` back as the next request's `pagination.key` until it is empty. A chain before v2.5.0 has no such query and rejects the call. What changes for an app:
+Each response is one page: pass `pagination.nextKey` back as the next request's `pagination.key` until it is empty. A chain before v2.5.0 has no such query and rejects the call; as of 2026-12-08 every Manifest network runs v2.4.0, so plan for both. What changes for an app on v2.5.0:
 
 - **A stream whose `exhaustedAt` is set is frozen.** The chain closes its leases over the next blocks, and a top-up made after the freeze does not save them: the new credit is not spent on the frozen stream. Warn from `creditEstimate` before the credit runs out; `stream_exhausted` is already too late.
 - **Reads do not settle.** A stream whose tenant has run out of credit stays unfrozen, and its leases stay ACTIVE, until a transaction settles it (a withdrawal, an acknowledgement or a close).
 - **`Lease.lastSettledAt` is never set**, and is optional in ManifestJS 5. With ManifestJS 4 a v2.5.0 lease read over RPC decoded it as the current time. Read `state.lastSettledAt` of the lease's stream instead.
 - **`lease_auto_closed` is a block event** on v2.5.0, not a transaction event. Subscribe with `tm.event='NewBlockEvents'`.
+- **A close pays out the stream.** `MsgCloseLease` settles the lease's stream, and a gas simulation that runs right after another settlement of that stream leaves the payout out (about 28,400 gas). The default gas multiplier of 1.5 covers it: a measured close used 162,634 of 214,037 gas. With `gasMultiplier` (`COSMOS_GAS_MULTIPLIER`) close to 1, a close can run out of gas, and it is not retried.
 
 ## Faucet
 

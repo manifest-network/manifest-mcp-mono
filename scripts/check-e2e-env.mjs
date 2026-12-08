@@ -1,8 +1,69 @@
 import { execFileSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const MOUNT_PATH = '/mnt/fred-xfs';
+
+const repoRoot = fileURLToPath(new URL('../', import.meta.url));
+
+/**
+ * The consensus version of every module under the ledger's `x/`, or undefined
+ * when the submodule is not checked out. The devnet starts the pinned binary
+ * on whatever chain data its volume holds and never runs a scheduled upgrade,
+ * so a store migration (x/billing 2 -> 3 creates the settlement streams) never
+ * runs there. These versions are what e2e/scripts/init_chain.sh records in new
+ * chain data and requires of existing chain data.
+ */
+export function ledgerConsensusVersions(ledgerDirectory) {
+  let modules;
+  try {
+    modules = readdirSync(join(ledgerDirectory, 'x'), { withFileTypes: true });
+  } catch (error) {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  }
+  const versions = {};
+  for (const entry of modules) {
+    if (!entry.isDirectory()) continue;
+    const source = readFileSync(
+      join(ledgerDirectory, 'x', entry.name, 'module.go'),
+      'utf8',
+    );
+    const declared = source.match(/^\s*ConsensusVersion\s*=\s*(\d+)\s*$/m);
+    if (!declared)
+      throw new Error(
+        `Cannot read the consensus version of ledger module ${entry.name}`,
+      );
+    versions[entry.name] = Number(declared[1]);
+  }
+  return versions;
+}
+
+/** `billing-3,manifest-1,sku-1`: the form init_chain.sh declares and records. */
+export function chainStateVersion(versions) {
+  return Object.keys(versions)
+    .sort()
+    .map((name) => `${name}-${versions[name]}`)
+    .join(',');
+}
+
+/** The CHAIN_STATE_VERSION assignment of init_chain.sh, comments excluded. */
+export function declaredChainStateVersion(script) {
+  return script.match(/^CHAIN_STATE_VERSION='([^']*)'$/m)?.[1];
+}
+
+export function validateChainStateVersion(declared, versions) {
+  if (!versions)
+    return [
+      'submodules/manifest-ledger is not checked out; run git submodule update --init --recursive.',
+    ];
+  const required = chainStateVersion(versions);
+  if (declared === required) return [];
+  return [
+    `e2e/scripts/init_chain.sh declares CHAIN_STATE_VERSION '${declared ?? 'missing'}', but the pinned manifest-ledger needs '${required}'. Update the declaration with the ledger pin, so that chain data written before it is refused instead of reopened without its migration.`,
+  ];
+}
 
 /** Pure validation used by the read-only preflight and its negative controls. */
 export function validateE2EEnvironment({
@@ -116,6 +177,17 @@ export function checkE2EEnvironment() {
       );
     }
   }
+  let chainState;
+  try {
+    chainState = validateChainStateVersion(
+      declaredChainStateVersion(
+        readFileSync(join(repoRoot, 'e2e/scripts/init_chain.sh'), 'utf8'),
+      ),
+      ledgerConsensusVersions(join(repoRoot, 'submodules/manifest-ledger')),
+    );
+  } catch (error) {
+    chainState = [`Chain state version check failed: ${error.message}`];
+  }
   return [
     ...errors,
     ...validateE2EEnvironment({
@@ -125,6 +197,7 @@ export function checkE2EEnvironment() {
       dockerHost,
       dockerAPIVersion,
     }),
+    ...chainState,
   ];
 }
 

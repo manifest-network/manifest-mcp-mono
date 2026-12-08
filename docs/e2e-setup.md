@@ -152,6 +152,21 @@ image import in flight can also refuse to start after a later re-pin ("legacy
 image import allocation lacks complete metadata accounting"); reset it the same
 way.
 
+The chain has a version boundary of its own. The devnet starts the pinned
+`manifestd` on whatever chain data `mcp-e2e-chain-data` holds and never runs a
+scheduled upgrade, so no store migration runs. manifest-ledger v2.5.0 moves
+x/billing to consensus version 3, whose migration creates the settlement
+streams: chain data written under the earlier v2.3.1 pin would have ACTIVE
+leases without a stream, which a provider withdrawal skips and whose close pays
+nothing. `init_chain.sh` therefore records the module consensus versions in new
+chain data (`billing-3,manifest-1,sku-1`) and refuses chain data that carries
+another record or none: the `chain` service stops with
+`chain state version 'missing' does not match required '...'`. Every devnet
+created before this guard is refused that way, as is one whose first
+initialization was interrupted. Perform the complete reset. `npm run
+check:e2e-env` fails when a ledger pin raises a consensus version and the
+script's `CHAIN_STATE_VERSION` has not followed.
+
 ## Image admission
 
 Fred stages and verifies each new registry image under
