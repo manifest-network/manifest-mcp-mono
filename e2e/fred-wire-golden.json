@@ -93,10 +93,10 @@
   },
 
   "live_observations": {
-    "fred_ref": "3172ee2fb92a8d12cfb5308ee72aa264182db6cd",
-    "mono_ref": "600b2e2f587d4ccccf3d11077a19d189b50bcfae",
-    "run_url": "https://github.com/manifest-network/manifest-mcp-mono/actions/runs/43301290670",
-    "scope": "Healthy ACTIVE status, release, and diagnostics projection keys observed in the full E2E suite's live lifecycle tests (PR240 leg, the Fred v0.14.2 tag on main, after PRs #242 through #305 and the release cuts #258, #286 and #304; a manually dispatched run on the PR #293 branch). The key sets are unchanged from the ea12d3b, aa138cf (v0.14.1), 5f3341e (v0.14.0-rc.1, also the final v0.14.0), 4e99b8f, 9388c86 and 9c063b4 observations: Fred PR #252's terminal_budget appears on a healthy lease's status and in mono's diagnostics projection, and is recorded under `sometimes` because the v0.13 leg of the same run never sends it. Fred PRs #268 through #305 (billing-only SKUs and their reason code, per-lease networks, runtime refresh, payload/restore exclusion, REJECTED restore sources, the inventory_reconciling refusal and provider-side fixes) add no key to these surfaces. Other conditional-field allowlists retain their original baseline provenance. The same run's devnet restart step preserved existing storage and placement authority on both legs, and each leg passed 265 tests with 2 skipped.",
+    "fred_ref": "120db2406eb6f8086114aed6cedd07d63d0a8b87",
+    "mono_ref": "8834b97b6329c549b8cee95ea83fd82d304cfd8b",
+    "run_url": "https://github.com/manifest-network/manifest-mcp-mono/actions/runs/48319009442",
+    "scope": "Healthy ACTIVE status, release, and diagnostics projection keys observed in the full E2E suite's live lifecycle tests on both stacks of one manually dispatched run on the PR #310 branch: `next` (the Fred v0.15.0-rc.1 tag 120db24, after PRs #242 through #389 and the release cuts #258, #286, #304, #308 and #388, on manifest-ledger v2.5.0) and `production` (Fred v0.14.3, d121e26, on manifest-ledger v2.4.0). `fred_ref` names the `next` stack's Fred. Both stacks sent the same key sets, unchanged from the 3172ee2 (v0.14.2), ea12d3b, aa138cf (v0.14.1), 5f3341e (v0.14.0-rc.1, also the final v0.14.0), 4e99b8f, 9388c86 and 9c063b4 observations: Fred PR #252's terminal_budget appears on a healthy lease's status and in mono's diagnostics projection. It stays under `sometimes` because the Fred v0.13 leg of earlier runs, since removed, never sent it. Fred PRs #307 through #389 (the v0.14.3 fix, the v0.13 upgrade-path removals, repeated restore, per-stream settlement readiness and provider-side fixes) add no key to these surfaces. Other conditional-field allowlists retain their original baseline provenance. The same run's devnet restart step preserved existing storage and placement authority on both stacks; `next` passed 270 tests with 5 skipped and `production` 267 with 8 skipped.",
     "status": [
       "lease_uuid",
       "meta_hash_hex",

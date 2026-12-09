@@ -57,12 +57,13 @@ bash e2e/scripts/devnet.sh down
 
 **Submodule pins:** `e2e/docker-compose.yml` builds the devnet Fred from `submodules/fred`
 **source** (there is no `fred:vX.Y` image tag), so the recorded gitlink *is* the e2e Fred version.
-That pin deliberately tracks Fred's unreleased `main`, not a release tag — mono has to be ready for
-a Fred wire change before providers run it (ENG-638). Do not assume a pin is a release, or even on
+That pin deliberately runs ahead of what providers run, usually Fred's unreleased `main` — mono has
+to be ready for a Fred wire change before providers run it (ENG-638). Do not assume a pin is a release, or even on
 `main`: an interim pin may be an open Fred PR head, and a squash merge leaves that head off `main`,
 so re-pin to the merge commit once it lands, then re-run `sync:fred-manifest-schema` and the live
-e2e. It is currently Fred `main` at `d9614e3` (PR #387), 70 commits after the `v0.14.3` tag
-`d121e26` and in no release yet (PRs #242 through #387 on top of #240; `v0.14.2` is `3172ee2`,
+e2e. It is currently the `v0.15.0-rc.1` tag `120db24` (PR #388, the v0.15.0 release cut and Fred
+`main` when pinned), 72 commits after the `v0.14.3` tag `d121e26`; the final `v0.15.0` is not
+tagged yet (PRs #242 through #389 on top of #240; `v0.14.2` is `3172ee2`,
 `v0.14.1` is `aa138cf`, and `v0.14.0` and `v0.14.0-rc.1` are both `5f3341e`). The devnet chain is
 built the same way from `submodules/manifest-ledger`, pinned to the `v2.5.0` tag (`c43b630`), which
 settles billing per stream; `e2e/docker/manifest-ledger/Dockerfile` pins the Go patch that tag's
