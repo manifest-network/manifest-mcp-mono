@@ -1,7 +1,7 @@
 type Operation = 'restart' | 'update';
 
 /**
- * Devnet harness only, tied to the pinned Fred main d9614e3 (its 503 semantics
+ * Devnet harness only, tied to the pinned Fred v0.15.0-rc.1, 120db24 (its 503 semantics
  * come from PRs #242, #243 and #305). Never use this policy for an unknown provider
  * or an earlier uncertain attempt. Recognized answers
  * for the current key (placement/maintenance_application.go, api/handlers.go):

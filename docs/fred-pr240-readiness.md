@@ -3,15 +3,17 @@
 [ENG-1028](https://linear.app/liftedinit/issue/ENG-1028) prepared this repository
 against Fred revision `4f00091cd7ace41c92bb2d1ebcd2c1a68fb7d234` from
 [PR #240](https://github.com/manifest-network/fred/pull/240). The submodule and
-generated manifest artifacts now use Fred `main` at
-`d9614e3c56c57fb7f637ec1f7823d424899f98b3` (PR #387), 70 commits after the
-`v0.14.3` tag `d121e26`; no Fred release carries them yet. It adds
+generated manifest artifacts now use the Fred `v0.15.0-rc.1` tag
+`120db2406eb6f8086114aed6cedd07d63d0a8b87` (PR #388, the v0.15.0 release cut),
+72 commits after the `v0.14.3` tag `d121e26`; the final `v0.15.0` is not tagged
+yet. It adds
 [PR #242](https://github.com/manifest-network/fred/pull/242), which fixes
 [ENG-1055](https://linear.app/liftedinit/issue/ENG-1055),
 [PR #243](https://github.com/manifest-network/fred/pull/243), the operator
 controls of [PR #244](https://github.com/manifest-network/fred/pull/244) and
 [PR #245](https://github.com/manifest-network/fred/pull/245), PRs #247
-through #387, and the release cuts (#258, #286, #304, #308) to PR #240's merge.
+through #389, and the release cuts (#258, #286, #304, #308, #388) to PR #240's
+merge.
 Fred v0.14 is the first release with the PR240 contract. The final `v0.14.0`
 tag is the `v0.14.0-rc.1` commit `5f3341e`.
 
@@ -160,7 +162,7 @@ text keep both readings. PR #255 fails a startup crash definitely instead of lea
 the lease provisioning, with the new reasons `HealthCheckFailed` and
 `ContainerStartFailed`. PR #250 adds `VolumeDeletePending` and
 `VolumeDeletionInProgress` for held volume deletions. Mono has curated guidance
-for all four reasons. Only Fred v0.14 sends the last two; see the `d9614e3` pin
+for all four reasons. Only Fred v0.14 sends the last two; see the v0.15 pin
 below. PR #251 runs tenant containers under a restricted seccomp
 profile, PR #257 fixes restart and update of leases adopted from v0.13, and PR
 #256 documents the existing token scope; none needs a client change.
@@ -256,8 +258,9 @@ adds `MaxDependencyLevels`, defined as `dependsOnMaxDepth + 1` to size
 docker-backend's close budget. The schema sync acknowledges it as a derived
 constant instead of recording a new limit, and fails if the definition changes.
 
-The `d9614e3` pin carries v0.14.3 (PR #307) and PRs #309 through #387, which no
-Fred release carries yet. v0.14.3 is one provider-side security fix (ENG-2181):
+The `v0.15.0-rc.1` pin (`120db24`) carries v0.14.3 (PR #307) and PRs #309
+through #389, which are Fred v0.15.0's content; no final release carries them
+yet. v0.14.3 is one provider-side security fix (ENG-2181):
 a link inside one tenant's volume can no longer block other leases' launches.
 Most of the later PRs remove what only a v0.13 upgrade needed, or move tests.
 Four changes reach a tenant:
@@ -310,7 +313,8 @@ reconciliation for them.
 The rest is provider-side: no capacity kept for a refused provision (#381), a
 live lease sized only from its frozen profiles (#382), XFS project IDs with a
 leftover quota record passed over (#348), OpenTelemetry v1.47.0 for
-GO-2026-6974 and GO-2026-6975 (#329), and removals. Fred no longer has the
+GO-2026-6974 and GO-2026-6975 (#329), containerd v2.3.7 for GO-2026-7007
+(#389), and removals. Fred no longer has the
 `k3s-backend` scaffold (#310), ZFS or btrfs volumes (#311, #314), the v0.13
 storage-lineage adoption, release backfills, retention sizing and volume-name
 form (#333, #335, #336, #379), or `placement-preflight`'s v0.13 upgrade modes
@@ -349,7 +353,7 @@ maintenance headers fit each provider's CORS policy; these are not a browser run
 `e2e/fred-wire-golden.json` preserves its original baseline provenance alongside
 the latest live status/release observation. That observation records its Fred
 revision and run; it still comes from the green full E2E run at the Fred `v0.14.2`
-tag `3172ee2`, because no live run at the `d9614e3` pin has been recorded yet. Its key sets match the `ea12d3b`, `aa138cf` (v0.14.1), `5f3341e`, `4e99b8f`,
+tag `3172ee2`, because no live run at the `v0.15.0-rc.1` pin has been recorded yet. Its key sets match the `ea12d3b`, `aa138cf` (v0.14.1), `5f3341e`, `4e99b8f`,
 `9388c86` and `9c063b4` observations. Those status and
 diagnostics key sets add only `terminal_budget` to the earlier `315ed5a`,
 `8a26371` and `4f00091` observations. The golden lists that key as conditional,
