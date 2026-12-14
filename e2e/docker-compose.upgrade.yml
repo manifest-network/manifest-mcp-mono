@@ -1,0 +1,22 @@
+# Test the Fred submodule against the production ledger before a chain upgrade.
+# Keep separate image tags and state even where the source matches another stack.
+services:
+  chain:
+    image: mcp-e2e-chain:upgrade
+    build:
+      context: ./.production/manifest-ledger
+      dockerfile: ../../docker/manifest-ledger/Dockerfile
+    environment:
+      - DEVNET_STACK=upgrade
+
+  init:
+    image: mcp-e2e-chain:upgrade
+    build:
+      context: ./.production/manifest-ledger
+      dockerfile: ../../docker/manifest-ledger/Dockerfile
+
+  placement-init:
+    image: mcp-e2e-fred:upgrade
+
+  providerd:
+    image: mcp-e2e-fred:upgrade

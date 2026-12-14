@@ -4,7 +4,7 @@
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
-# production: the releases the Manifest networks run, from e2e/.production.
+# production: both sources from e2e/.production. upgrade: only the ledger from there.
 # next: the submodule pins. A devnet belongs to the stack that created it.
 stack=${E2E_STACK:-next}
 compose=(docker compose -f "$repo_root/e2e/docker-compose.yml")
@@ -32,11 +32,11 @@ trap cleanup_artifact EXIT
 
 case "$stack" in
     next) ;;
-    production)
-        compose+=(-f "$repo_root/e2e/docker-compose.production.yml")
-        backend_image=mcp-e2e-fred:production
+    production|upgrade)
+        compose+=(-f "$repo_root/e2e/docker-compose.$stack.yml")
+        backend_image=mcp-e2e-fred:$stack
         ;;
-    *) fail 'E2E_STACK must be production or next' ;;
+    *) fail 'E2E_STACK must be production, upgrade or next' ;;
 esac
 
 # The production stack builds immutable release commits, never a moving ref.
@@ -52,6 +52,8 @@ require_production_source() {
 build_devnet() {
     if [ "$stack" = production ]; then
         require_production_source fred d121e2635c670ed981720b7fccbc24d4c433ef69
+    fi
+    if [ "$stack" != next ]; then
         require_production_source manifest-ledger 43e2e1abd00bf7a6b1c18c447f708cddbb61d3a8
     fi
     "${compose[@]}" build

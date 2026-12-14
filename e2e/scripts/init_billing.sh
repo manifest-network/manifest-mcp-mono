@@ -9,8 +9,7 @@
 
 set -e
 
-# Provider and backend configuration, the same for both stacks (Fred v0.14.3
-# and Fred main).
+# Provider and backend configuration, the same for all stacks.
 # 4: Fred PR #242 image admission. Its first image pin is a journal downgrade
 # boundary, and bootstrap-3 configs lack the limits below.
 BOOTSTRAP_VERSION=4

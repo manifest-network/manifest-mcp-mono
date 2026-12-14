@@ -243,7 +243,7 @@ function generatedFredConfig() {
     assert.notEqual(start, -1);
     const bodyStart = script.indexOf('\n', start) + 1;
     const body = script.slice(bodyStart, script.indexOf('\nYAML', bodyStart));
-    // The plain assignments both stacks share, BOOTSTRAP_VERSION to CALLBACK_URL.
+    // The plain assignments all stacks share, BOOTSTRAP_VERSION to CALLBACK_URL.
     const modeStart = script.indexOf('\nBOOTSTRAP_VERSION=');
     const modeEnd = script.indexOf('\n', script.indexOf('\nCALLBACK_URL=') + 1);
     assert.ok(modeStart !== -1 && modeEnd > modeStart);
@@ -390,7 +390,7 @@ test('the production stack changes only the sources, image tags and stack name',
       name === 'chain' ? ['build', 'environment', 'image'] : ['build', 'image'],
       name,
     );
-    // Both stacks build the same Dockerfile: the paths differ only because
+    // All stacks build the same Dockerfile: the paths differ only because
     // Compose resolves `dockerfile` against the build context.
     assert.deepEqual(service.build, {
       context: `./.production/${source}`,
@@ -409,6 +409,23 @@ test('the production stack changes only the sources, image tags and stack name',
   assert.deepEqual(production.services.chain.environment, [
     'DEVNET_STACK=production',
   ]);
+});
+
+test('upgrade keeps the submodule Fred build and uses the production ledger', () => {
+  const { services } = parse(
+    readFileSync(new URL('e2e/docker-compose.upgrade.yml', root), 'utf8'),
+  );
+  const production = parse(
+    readFileSync(new URL('e2e/docker-compose.production.yml', root), 'utf8'),
+  );
+  for (const name of ['chain', 'init']) {
+    assert.deepEqual(services[name].build, production.services[name].build);
+    assert.equal(services[name].image, 'mcp-e2e-chain:upgrade');
+  }
+  assert.deepEqual(services.chain.environment, ['DEVNET_STACK=upgrade']);
+  for (const name of ['placement-init', 'providerd']) {
+    assert.deepEqual(services[name], { image: 'mcp-e2e-fred:upgrade' });
+  }
 });
 
 test('native configuration uses the exact persistent host paths without rewriting unrelated values', () => {
@@ -932,8 +949,8 @@ test('native devnet logs include the host backend journal', (t) => {
 });
 
 // The removed Fred v0.13 devnet wrote the same host XFS root from its own
-// volumes; a machine that still has one must not start either stack over it.
-for (const stack of ['production', 'next']) {
+// volumes; a machine that still has one must not start any stack over it.
+for (const stack of ['production', 'upgrade', 'next']) {
   for (const suffix of [
     'shared-data',
     'docker-backend-data',
@@ -966,6 +983,11 @@ const composeFiles = (args) =>
 
 for (const [stack, files, image] of [
   ['next', ['/e2e/docker-compose.yml'], 'mcp-e2e-fred:local'],
+  [
+    'upgrade',
+    ['/e2e/docker-compose.yml', '/e2e/docker-compose.upgrade.yml'],
+    'mcp-e2e-fred:upgrade',
+  ],
   [
     'production',
     ['/e2e/docker-compose.yml', '/e2e/docker-compose.production.yml'],
@@ -1005,7 +1027,10 @@ test('an unknown stack is refused before any command runs', (t) => {
   for (const command of ['build', 'up', 'down', 'logs']) {
     const result = f.run(command, { E2E_STACK: 'v0.13' });
     assert.equal(result.status, 1, command);
-    assert.match(result.stderr, /E2E_STACK must be production or next/);
+    assert.match(
+      result.stderr,
+      /E2E_STACK must be production, upgrade or next/,
+    );
   }
   assert.deepEqual(f.calls(), []);
 });

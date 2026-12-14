@@ -183,6 +183,7 @@ test('chain data is reopened by the stack and ledger version that wrote it', (t)
   for (const [stack, image] of [
     ['next', 'billing-3,manifest-1,sku-1'],
     ['production', 'billing-2,manifest-1,sku-1'],
+    ['upgrade', 'billing-2,manifest-1,sku-1'],
   ]) {
     const { result, started } = chainFixture(t, {
       marker: `${stack} ${image}\n`,

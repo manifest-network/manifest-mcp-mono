@@ -71,8 +71,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # production: Fred v0.14.3 + manifest-ledger v2.4.0, what the networks
-        # run. next: the submodule pins (Fred main + manifest-ledger v2.5.0).
+        # production: Fred v0.14.3 + ledger v2.4.0. next: both submodules
+        # (Fred v0.15.0 + ledger v2.5.0).
         stack: ['production', 'next']
     env:
       E2E_STACK: ${{ matrix.stack }}

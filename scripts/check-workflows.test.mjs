@@ -318,12 +318,16 @@ test('wiring: both live workflows install supported Docker and manage the native
     const job = readWorkflow(filename).jobs[jobName];
     assert.equal(job['runs-on'], 'ubuntu-24.04');
     assert(job['timeout-minutes'] >= 45);
-    assert.deepEqual(job.strategy.matrix.stack, ['production', 'next']);
+    const fullSuite = filename === 'e2e.yml';
+    assert.deepEqual(
+      job.strategy.matrix.stack,
+      fullSuite ? ['production', 'upgrade', 'next'] : ['production', 'next'],
+    );
     assert.equal(job.strategy['fail-fast'], false);
     assert.equal(job['continue-on-error'], undefined);
     assert.deepEqual(job.env, { E2E_STACK: `\${{ matrix.stack }}` });
     // The production stack's sources: the commits devnet.sh requires, checked
-    // out before the images are built and only for that stack.
+    // out before building and only for stacks using that source.
     const launcher = readFileSync(
       new URL('../e2e/scripts/devnet.sh', import.meta.url),
       'utf8',
@@ -342,7 +346,12 @@ test('wiring: both live workflows install supported Docker and manage the native
       const index = job.steps.findIndex((step) => step.name === name);
       assert.ok(index >= 0 && index < imageBuild, `${filename}: ${name}`);
       const step = job.steps[index];
-      assert.equal(step.if, "matrix.stack == 'production'");
+      assert.equal(
+        step.if,
+        fullSuite && source === 'manifest-ledger'
+          ? "matrix.stack != 'next'"
+          : "matrix.stack == 'production'",
+      );
       assert.equal(step.with.repository, repository);
       assert.equal(step.with.path, `e2e/.production/${source}`);
       assert.equal(step.with['persist-credentials'], false);
