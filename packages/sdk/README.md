@@ -6,6 +6,26 @@ The app-building SDK for [Manifest Network](https://www.manifestai.com/) + the F
 npm install @manifest-network/manifest-sdk @manifest-network/manifestjs
 ```
 
+## Upgrading to 0.26
+
+The SDK supports Fred 0.15.0 and continues to work with 0.14.3. Remove
+`fredCompatibility` from client and call options. Restart and update always
+send an idempotency key. Keep the returned `idempotency_key` with the exact
+command for any deliberate retry.
+
+Install ManifestJS 5 alongside the SDK for either ledger version. Use
+`client.query.liftedinit.billing.v1.providerWithdrawable` on both and sum
+the amounts across all pages.
+
+| manifest-ledger | Settlement | Reading settlement time |
+| --- | --- | --- |
+| 2.4.0 | Per lease | `lease.lastSettledAt` |
+| 2.5.0 | Per provider, tenant and denom | `state.lastSettledAt` from `streamsByProvider` or `streamsByTenant` |
+
+`Lease.lastSettledAt` is now optional. On 2.5.0 the deprecated
+`getWithdrawableAmount` rejects with `UNSUPPORTED_QUERY`. See the
+[stream query examples](../../docs/library-usage.md#settlement-streams-manifest-ledger-v250).
+
 ## Quickstart
 
 Create a client, then call its methods. `createFredClient` returns a fully-wired client — chain reads/writes **plus** the Fred provider operations — with the ports threaded for you.

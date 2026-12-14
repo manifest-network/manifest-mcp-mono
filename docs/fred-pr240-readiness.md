@@ -3,17 +3,9 @@
 [ENG-1028](https://linear.app/liftedinit/issue/ENG-1028) prepared this repository
 against Fred revision `4f00091cd7ace41c92bb2d1ebcd2c1a68fb7d234` from
 [PR #240](https://github.com/manifest-network/fred/pull/240). The submodule and
-generated manifest artifacts now use the Fred `v0.15.0-rc.1` tag
-`120db2406eb6f8086114aed6cedd07d63d0a8b87` (PR #388, the v0.15.0 release cut),
-72 commits after the `v0.14.3` tag `d121e26`; the final `v0.15.0` is not tagged
-yet. It adds
-[PR #242](https://github.com/manifest-network/fred/pull/242), which fixes
-[ENG-1055](https://linear.app/liftedinit/issue/ENG-1055),
-[PR #243](https://github.com/manifest-network/fred/pull/243), the operator
-controls of [PR #244](https://github.com/manifest-network/fred/pull/244) and
-[PR #245](https://github.com/manifest-network/fred/pull/245), PRs #247
-through #389, and the release cuts (#258, #286, #304, #308, #388) to PR #240's
-merge.
+generated manifest artifacts now use [Fred v0.15.0](https://github.com/manifest-network/fred/releases/tag/v0.15.0)
+at `f70a5f934114cf004d22d126277edf7acd1dfa12`. The final tag and RC2 point
+to the same commit, eight commits after RC1 (`120db24`).
 Fred v0.14 is the first release with the PR240 contract. The final `v0.14.0`
 tag is the `v0.14.0-rc.1` commit `5f3341e`.
 
@@ -107,12 +99,11 @@ publication and consumer adoption.
 
 ## Devnet and verification
 
-The local devnet no longer has a Fred v0.13 mode. `E2E_STACK` selects one of two
-stacks, both on the Fred v0.14 contract: `production` (Fred v0.14.3 with
-manifest-ledger v2.4.0) and `next` (the submodule pins). Never start one stack
-against the other's persisted authority.
+The [devnet stacks](e2e-setup.md#stacks) pair Fred v0.15.0 with manifest-ledger
+v2.4.0 (`upgrade`) and v2.5.0 (`next`). The `production` baseline pairs Fred
+v0.14.3 with v2.4.0. Never share persisted state between stacks.
 
-The devnet builds Go 1.26.11 and includes `placement-preflight`. CI installs a
+The devnet builds Fred with Go 1.26.12 and includes `placement-preflight`. CI installs a
 pinned compatible Docker daemon before checking the required server API floor.
 The devnet launcher seals a fresh backend storage identity and runs the backend
 natively on the Docker host under systemd. Stateful backend containers are
@@ -258,9 +249,8 @@ adds `MaxDependencyLevels`, defined as `dependsOnMaxDepth + 1` to size
 docker-backend's close budget. The schema sync acknowledges it as a derived
 constant instead of recording a new limit, and fails if the definition changes.
 
-The `v0.15.0-rc.1` pin (`120db24`) carries v0.14.3 (PR #307) and PRs #309
-through #389, which are Fred v0.15.0's content; no final release carries them
-yet. v0.14.3 is one provider-side security fix (ENG-2181):
+Fred v0.15.0 includes the following changes through RC1 (`120db24`).
+v0.14.3 is one provider-side security fix (ENG-2181):
 a link inside one tenant's volume can no longer block other leases' launches.
 Most of the later PRs remove what only a v0.13 upgrade needed, or move tests.
 Four changes reach a tenant:
@@ -324,9 +314,15 @@ through the final v0.14 release, and must let v0.14 finish every held volume
 deletion first. The devnet uses XFS, `-initialize-storage-identity new` and
 `placement-preflight -initialize-fresh`, all unchanged, and sets no removed
 config key, so its scripts are unchanged; an existing local devnet needs the
-check in [local E2E setup](e2e-setup.md). The manifest schema, limits and Go
-floor are unchanged. `manifest.go` drops its unused single-manifest parser and
-its k3s comments only.
+check in [local E2E setup](e2e-setup.md). The manifest schema and limits are unchanged.
+
+Between RC1 and the final release, Fred fixed handling of multiple lease event
+types in one transaction (#390). When the matching backends are unavailable,
+Fred now defers a pending lease instead of sending it to the default backend
+(#395). The lease can expire while it waits. Authentication checks the signed
+lease UUID before consuming the token. The token format, tenant requests and
+responses, and maintenance key rules are unchanged. The builder moved to
+Go 1.26.12 (#392). Re-running the manifest sync changed only the source commit.
 
 Run builds and the unit suite sequentially: architecture tests temporarily create
 source probes, and building during those tests can collect the probes.
@@ -345,9 +341,9 @@ Live acceptance additionally requires a dedicated `/mnt/fred-xfs` mount with
 project quota accounting/enforcement. It must exercise initial bootstrap,
 deployment, restart/update, retained restore, exact-key replay, placement
 authority, and startup with the existing state after service recreation against
-both devnet stacks. PR CI runs the single SDK acceptance flow plus lifecycle and
+all three devnet stacks. PR CI runs the single SDK acceptance flow plus lifecycle and
 restore tests in a two-stack matrix (`production` and `next`); the nightly job
-runs the full E2E suite against both. Live OPTIONS checks verify that the
+runs the full E2E suite on all three. Live OPTIONS checks verify that the
 maintenance headers fit each provider's CORS policy; these are not a browser run.
 
 `e2e/fred-wire-golden.json` preserves its original baseline provenance alongside
