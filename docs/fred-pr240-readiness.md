@@ -347,9 +347,11 @@ runs the full E2E suite on all three. Live OPTIONS checks verify that the
 maintenance headers fit each provider's CORS policy; these are not a browser run.
 
 `e2e/fred-wire-golden.json` preserves its original baseline provenance alongside
-the latest live status/release observation. That observation records its Fred
-revision and run; it comes from the green full E2E run at the Fred `v0.15.0-rc.1`
-tag `120db24`, whose `production` stack (Fred `v0.14.3`) sent the same keys. Its key sets match the `3172ee2` (v0.14.2), `ea12d3b`, `aa138cf` (v0.14.1), `5f3341e`, `4e99b8f`,
+the latest live status and release observation. The [full E2E run](https://github.com/manifest-network/manifest-mcp-mono/actions/runs/49340051491)
+on Fred v0.15.0 (`f70a5f9`) captured identical key sets on manifest-ledger
+v2.4.0 and v2.5.0. The production baseline on Fred v0.14.3 returned the same
+keys. They match the `120db24` (RC1), `3172ee2` (v0.14.2), `ea12d3b`,
+`aa138cf` (v0.14.1), `5f3341e`, `4e99b8f`,
 `9388c86` and `9c063b4` observations. Those status and
 diagnostics key sets add only `terminal_budget` to the earlier `315ed5a`,
 `8a26371` and `4f00091` observations. The golden lists that key as conditional,
