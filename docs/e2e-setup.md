@@ -19,14 +19,15 @@ with no prior `overlay2` state. The installer prints the storage driver and fail
 if it is not classic `overlay2`. It is restricted to GitHub Actions; local setup
 uses the Docker installation you manage (see [Image admission](#image-admission)).
 
-Both workflows run two stacks in separate jobs:
+The full suite runs each of these stacks in a separate job. PRs run `production` and `next`.
 
 | Stack | Fred | manifest-ledger | Billing settles |
 |---|---|---|---|
 | `production` | v0.14.3 (`d121e2635c670ed981720b7fccbc24d4c433ef69`) | v2.4.0 (`43e2e1abd00bf7a6b1c18c447f708cddbb61d3a8`) | per lease |
-| `next` | the `submodules/fred` pin (`main`) | the `submodules/manifest-ledger` pin (v2.5.0) | per stream |
+| `upgrade` | v0.15.0 (`f70a5f9`) | v2.4.0 (`43e2e1a`) | per lease |
+| `next` | v0.15.0 (`f70a5f9`) | v2.5.0 (`c43b630`) | per stream |
 
-`production` is what the Manifest networks run; `next` is what they will run.
+`upgrade` tests a provider rollout before a ledger upgrade. Each stack starts from fresh chain data.
 Each job deploys through the SDK, checks actual HTTP CORS preflight responses for
 its maintenance headers, runs maintenance with command-key replay and retained
 volume restore, and restarts with persistent state. The preflight check uses Node
@@ -96,7 +97,8 @@ builds, registry availability, or chain/provider health. Use
 The local launcher and the E2E tests select the stack with `E2E_STACK`, which
 defaults to `next`: the submodules alone are enough for it. To run the
 `production` stack, first perform the complete disposable storage reset below,
-then clone its two sources separately:
+then clone its two sources separately. For `upgrade`, skip the Fred clone and
+checkout and set `E2E_STACK=upgrade` instead.
 
 ```bash
 git clone git@github.com:manifest-network/fred.git e2e/.production/fred
@@ -111,11 +113,11 @@ npm run test:e2e
 
 These ignored checkouts leave both submodules, and the manifest schema
 provenance, on what comes next. `devnet.sh build` refuses a checkout that is
-missing, at another commit or modified. The `production` stack adds
-`e2e/docker-compose.production.yml`, which changes only the build sources, the
-image tags (`mcp-e2e-chain:production`, `mcp-e2e-fred:production`) and the stack
-name; both stacks build with the same Dockerfiles and Go 1.26.11 and use the
-native backend. Move the production pins when the networks upgrade: the two
+missing, at another commit or modified. The launcher adds
+`e2e/docker-compose.<stack>.yml` for `production` and `upgrade`. Each stack has
+its own image tags and chain state marker. All use the same Dockerfiles,
+Go 1.26.12 for Fred, Go 1.26.11 for the ledger, and the native backend.
+Move the production pins when the networks upgrade: the two
 commits appear in `devnet.sh`, in both E2E workflows and in this document, and
 `check:workflows` fails if the workflows and the launcher disagree.
 
@@ -143,7 +145,7 @@ and starts the dedicated `manifest-mcp-e2e-backend` systemd unit. The placement
 initializer verifies backend HTTPS using the generated test certificate and
 proves that the new provider and backend are empty. It explicitly accepts this
 isolated test chain's plaintext gRPC. Keep tenant lease traffic and the test
-runner stopped until `devnet.sh up` completes. The Fred image builds with Go 1.26.11
+runner stopped until `devnet.sh up` completes. The Fred image builds with Go 1.26.12
 and includes `placement-preflight` for this step.
 
 For a normal restart, use `bash e2e/scripts/devnet.sh down`, then
@@ -160,7 +162,9 @@ below followed by a new XFS image. Deleting only Docker volumes or only the XFS
 image leaves an incomplete storage identity and prevents startup.
 
 A devnet last started on a Fred v0.14 pin can keep its storage only if that
-backend finished every volume deletion: with the backend stopped,
+backend finished every volume deletion. Check that
+`sum(fred_docker_backend_volume_delete_holds)` is zero while v0.14 is running.
+After stopping it,
 `ls -d /mnt/fred-xfs/.fred-xfs-delete-*` must list nothing. The pinned Fred
 refuses to start on a v0.14 delete stage and leaves it untouched. It deletes a
 volume by renaming it to a tombstone that Fred v0.14 refuses in turn, so do not

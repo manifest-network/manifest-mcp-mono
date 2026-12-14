@@ -12,7 +12,7 @@
 #   bash e2e/scripts/devnet.sh down
 #
 # This file alone is the `next` stack, built from the submodules. devnet.sh adds
-# docker-compose.production.yml for E2E_STACK=production.
+# docker-compose.<stack>.yml for production and upgrade.
 # Preserve named volumes and /mnt/fred-xfs together across restarts. A complete
 # disposable reset must recreate BOTH; see docs/e2e-setup.md before using down -v.
 

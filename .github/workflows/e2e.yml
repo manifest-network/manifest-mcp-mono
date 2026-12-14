@@ -18,9 +18,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # production: Fred v0.14.3 + manifest-ledger v2.4.0, what the networks
-        # run. next: the submodule pins (Fred main + manifest-ledger v2.5.0).
-        stack: ['production', 'next']
+        # production: Fred v0.14.3 + ledger v2.4.0. next: both submodules
+        # (Fred v0.15.0 + ledger v2.5.0).
+        # upgrade: Fred v0.15.0 on the v2.4.0 ledger.
+        stack: ['production', 'upgrade', 'next']
     env:
       E2E_STACK: ${{ matrix.stack }}
     steps:
@@ -44,7 +45,7 @@ jobs:
           ssh-key: ${{ secrets.FRED_DEPLOY_KEY }}
 
       - name: Checkout production manifest-ledger v2.4.0
-        if: matrix.stack == 'production'
+        if: matrix.stack != 'next'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

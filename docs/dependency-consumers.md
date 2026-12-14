@@ -257,7 +257,11 @@ for v0.24.0 on 2026-10-28 and for v0.25.0 on 2026-11-13 with the same result,
 recorded in each release's publication evidence
 ([v0.24.0](releases/v0.24.0-verification.json), [v0.25.0](releases/v0.25.0-verification.json)).
 The three queries were repeated on 2026-12-08 for the ManifestJS `5.0.0` adoption,
-which changes none of the three forks, and again returned nothing. This is not proof of absence
+which changes none of the three forks, and again returned nothing.
+For v0.26.0 on 2026-12-14 the three version queries returned no matches.
+The published advisory lists for [Telescope](https://github.com/hyperweb-io/telescope/security/advisories),
+[ICS23](https://github.com/confio/ics23/security/advisories) and
+[CosmJS](https://github.com/cosmos/cosmjs/security/advisories) were empty. This is not proof of absence
 of vulnerabilities or coverage of unpublished/unreviewed notices. The ordinary audit
 still checks Axios, protobufjs and the other transitive packages under their real
 names. No advisory allowlist or severity suppression is configured, but the

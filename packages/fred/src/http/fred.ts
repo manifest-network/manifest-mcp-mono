@@ -227,7 +227,7 @@ export async function updateLease(
  * This response contract has no structured non-adoption verdict for safe rollback.
  *
  * Repeating the call for the same target and source, with a fresh token, is how Fred
- * after v0.14.3 (PR #372) answers a first attempt whose answer was lost or an error:
+ * v0.15.0 (PR #372) answers a first attempt whose answer was lost or an error:
  * 409 `target_busy` while that restore runs, and 202 again once a backend accepted it,
  * including after the target became ACTIVE. Only the 202 is evidence, and it is
  * positive: a backend accepted this restore, not that it finished or succeeded, so

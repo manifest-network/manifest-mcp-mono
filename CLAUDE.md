@@ -61,17 +61,15 @@ That pin deliberately runs ahead of what providers run, usually Fred's unrelease
 to be ready for a Fred wire change before providers run it (ENG-638). Do not assume a pin is a release, or even on
 `main`: an interim pin may be an open Fred PR head, and a squash merge leaves that head off `main`,
 so re-pin to the merge commit once it lands, then re-run `sync:fred-manifest-schema` and the live
-e2e. It is currently the `v0.15.0-rc.1` tag `120db24` (PR #388, the v0.15.0 release cut and Fred
-`main` when pinned), 72 commits after the `v0.14.3` tag `d121e26`; the final `v0.15.0` is not
-tagged yet (PRs #242 through #389 on top of #240; `v0.14.2` is `3172ee2`,
-`v0.14.1` is `aa138cf`, and `v0.14.0` and `v0.14.0-rc.1` are both `5f3341e`). The devnet chain is
+e2e. The pin is Fred `v0.15.0` (`f70a5f9`, also RC2). Its builder uses Go 1.26.12.
+The devnet chain is
 built the same way from `submodules/manifest-ledger`, pinned to the `v2.5.0` tag (`c43b630`), which
 settles billing per stream; `e2e/docker/manifest-ledger/Dockerfile` pins the Go patch that tag's
-`go.mod` names, so move both together. The submodules are the e2e `next` stack. CI also runs a
-`production` stack (`E2E_STACK=production`, `e2e/docker-compose.production.yml`) built from what
-the Manifest networks run, Fred `v0.14.3` (`d121e26`) and manifest-ledger `v2.4.0` (`43e2e1a`, which
-settles per lease), from separate checkouts under `e2e/.production`; those two commits live in
-`e2e/scripts/devnet.sh` and both E2E workflows, and move when the networks upgrade. A devnet
+`go.mod` names, so move both together. The submodules are the E2E `next` stack. The
+`production` stack uses Fred `v0.14.3` (`d121e26`) and manifest-ledger `v2.4.0` (`43e2e1a`,
+per-lease settlement) from separate checkouts under `e2e/.production`. Both E2E workflows and
+`e2e/scripts/devnet.sh` pin those two commits. The full suite also tests `E2E_STACK=upgrade`,
+which pairs the Fred submodule with the production ledger. A devnet
 belongs to the stack and ledger version that created it: the chain image records its modules'
 consensus versions at build time and `init_chain.sh` refuses other chain data, because the devnet
 runs no upgrade migration. Run

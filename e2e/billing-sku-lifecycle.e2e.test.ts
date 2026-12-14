@@ -28,7 +28,7 @@ import { settlement } from './helpers/stack.js';
  *      stream per provider, tenant and denom): it reads the lease's stream,
  *      pins the answer the chain gives the retired per-lease withdrawable
  *      query over RPC and REST, and withdraws by provider. Per lease
- *      (v2.4.0, what the networks run): it reads the lease's withdrawable
+ *      (v2.4.0): it reads the lease's withdrawable
  *      amount over RPC and REST and withdraws by lease UUID.
  *   4. Billing flow B — rejection: create-lease → reject-lease
  *   5. Billing flow C — cancellation: create-lease → cancel-lease
